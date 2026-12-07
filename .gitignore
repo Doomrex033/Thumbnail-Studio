@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-electron/
+
+# Build output. Keep the unpacked app out, but allow installers.
+release/*
+!release/*.exe
+
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+cache/

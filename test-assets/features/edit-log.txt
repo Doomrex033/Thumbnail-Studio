@@ -1,0 +1,17 @@
+Source: C:\Users\Het Patel\OneDrive\Documents\Default Project\thumbnail-studio\test-assets\features\feature-test.mp4
+Output: C:\Users\Het Patel\OneDrive\Documents\Default Project\thumbnail-studio\test-assets\features\feature-test_trimmed_720p.mp4
+Kept 4 segment(s), 41.0s of 63.0s.
+Extended by 11.8s for layer media after the main video.
+Output length: 52.9s.
+Captions: 6 burned in.
+Removed regions:
+- 12.00s to 17.00s (silence: Silent gap one)
+- 27.00s to 39.00s (repeat: Duplicate intro footage)
+- 47.00s to 52.00s (silence: Silent gap two)
+Extra layers:
+- Feature layer video volume 1.00
+  - feature-layer-video.mp4 [video + audio] 63.02s -> 69.87s (media 0.00s, gain 1.00)
+- Feature layer image volume 1.00
+  - feature-layer-image.png [image] 69.87s -> 74.87s (media 0.00s, gain 1.00)
+- Feature layer audio volume 1.00
+  - feature-layer-audio.m4a [audio + audio] 0.00s -> 40.00s (media 0.00s, gain 0.40)

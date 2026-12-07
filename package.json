@@ -1,0 +1,86 @@
+{
+  "name": "thumbnail-studio",
+  "version": "0.4.0",
+  "description": "Offline video auto-trim and thumbnail studio",
+  "author": "Het Patel",
+  "license": "MIT",
+  "private": true,
+  "main": "dist-electron/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "prebuild": "node scripts/clean-build.cjs",
+    "build": "electron-vite build",
+    "preview": "vite preview",
+    "make:demo": "node scripts/make-editable-demo.cjs",
+    "make:feature-demo": "tsx scripts/make-feature-demo.ts",
+    "verify:demo": "tsx scripts/verify-demo.ts",
+    "test:smoke": "node scripts/smoke-test.cjs",
+    "test:core": "tsx scripts/core-test.ts",
+    "test:duplicate": "tsx scripts/duplicate-test.ts",
+    "test:no-audio": "tsx scripts/no-audio-test.ts",
+    "test:timeline": "tsx scripts/timeline-test.ts",
+    "test:subtitles": "tsx scripts/subtitle-test.ts",
+    "test:translation": "tsx scripts/translation-test.ts",
+    "test:render-quality": "tsx scripts/render-quality-test.ts",
+    "test:player-render": "tsx scripts/player-render-test.tsx",
+    "test:player": "electron scripts/player-e2e.cjs",
+    "test:ui": "electron scripts/ui-smoke.cjs",
+    "test:e2e": "electron scripts/e2e.cjs",
+    "test:packaged": "node scripts/packaged-cdp-test.cjs",
+    "test:packaged-ui": "node scripts/packaged-ui-test.cjs",
+    "dist": "npm run typecheck && npm run build && electron-builder --config.win.signAndEditExecutable=false"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@napi-rs/canvas": "^0.1.74",
+    "electron-store": "^8.2.0",
+    "ffmpeg-static": "^5.2.0",
+    "ffprobe-static": "^3.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^31.2.1",
+    "electron-builder": "^24.13.3",
+    "electron-vite": "^2.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.5.3",
+    "vite": "^5.3.4",
+    "ws": "^8.23.1"
+  },
+  "build": {
+    "appId": "com.hetpatel.thumbnailstudio",
+    "productName": "Thumbnail Studio",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "artifactName": "Thumbnail Studio Setup ${version}.${ext}"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/ffmpeg-static/**",
+      "**/node_modules/ffprobe-static/**",
+      "**/node_modules/@napi-rs/**",
+      "**/node_modules/onnxruntime-node/bin/**",
+      "**/node_modules/@img/**"
+    ],
+    "extraResources": [
+      {
+        "from": "assets",
+        "to": "assets"
+      }
+    ]
+  }
+}

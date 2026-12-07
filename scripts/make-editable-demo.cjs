@@ -1,0 +1,158 @@
+/**
+ * Generates a deterministic test package for the studio:
+ * - editable-demo.mp4: 28s with tones, two silence/static gaps and a pasted duplicate
+ * - layer-video.mp4: short overlay clip with its own audio
+ * - layer-image.png: still image overlay
+ * - layer-audio.m4a: music-style audio overlay
+ *
+ * Run: npm run make:demo
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const ffmpeg = require('ffmpeg-static');
+
+const root = path.join(__dirname, '..');
+const outDir = path.join(root, 'test-assets');
+const tmpDir = path.join(outDir, '.tmp-main');
+const font = "fontfile='C\\\\:/Windows/Fonts/arial.ttf'";
+
+fs.mkdirSync(outDir, { recursive: true });
+fs.rmSync(tmpDir, { recursive: true, force: true });
+fs.mkdirSync(tmpDir, { recursive: true });
+
+const ffmpegArgs = (args) => {
+  const binary = ffmpeg.path || ffmpeg;
+  try {
+    execFileSync(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (error) {
+    if (error?.stderr) console.error(error.stderr.toString());
+    throw error;
+  }
+};
+
+const label = (text, y = 40, size = 56) =>
+  `drawtext=${font}:text='${text}':fontsize=${size}:fontcolor=white:x=(w-text_w)/2:y=${y}:box=1:boxcolor=black@0.55`;
+
+const movingBox = (color, speed) =>
+  `drawbox=x='mod(t*${speed},1120)':y=260:w=120:h=120:color=${color}:t=fill`;
+
+const pulseBox = (color) =>
+  `drawbox=x=900:y=80:w=220:h=220:color=${color}@0.35:t=fill`;
+
+function videoSegment(name, color, text, boxColor, audio, staticScene = false, duration = 4) {
+  // Moving scenes must change clearly frame-to-frame so static detection does not
+  // swallow them. Static/silence scenes are intentionally unchanged.
+  const visual = staticScene
+    ? label(text, 300, 64)
+    : `${movingBox(boxColor, 220)},${pulseBox(boxColor)},drawtext=${font}:text='${text}':fontsize=56:fontcolor=white:x='(w-text_w)/2+40*sin(t*2)':y='40+20*sin(t*1.7)':box=1:boxcolor=black@0.55`;
+  const audioInput = audio === null
+    ? ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
+    : ['-f', 'lavfi', '-i', `sine=frequency=${audio}:sample_rate=48000:duration=${duration}`];
+
+  const output = path.join(tmpDir, name);
+  ffmpegArgs([
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', `color=c=${color}:s=1280x720:r=30:d=${duration}`,
+    ...audioInput,
+    '-af', audio === null ? 'volume=0' : 'volume=0.35',
+    '-vf', visual,
+    '-map', '0:v:0', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+    '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
+    '-t', String(duration), output
+  ]);
+  return output;
+}
+
+console.log('Generating main-video segments...');
+// Scene A is generated once and pasted twice, so the duplicate detector has
+// an exact 6-second repeat to find at 14s (duplicate detection needs 5+ frames).
+const sceneA = videoSegment('scene-a.mp4', '0xCC2222', 'SCENE A  440Hz', 'white', 440, false, 6);
+const silenceGreen = videoSegment('silence-green.mp4', '0x229933', 'STATIC + SILENCE', 'white', null, true);
+const sceneB = videoSegment('scene-b.mp4', '0x2255CC', 'SCENE B  660Hz', 'yellow', 660);
+const silencePurple = videoSegment('silence-purple.mp4', '0x772288', 'STATIC + SILENCE', 'white', null, true);
+const sceneC = videoSegment('scene-c.mp4', '0xDD8800', 'SCENE C  880Hz', 'cyan', 880);
+
+const concatList = path.join(tmpDir, 'concat.txt');
+const entries = [sceneA, silenceGreen, sceneB, sceneA, silencePurple, sceneC];
+fs.writeFileSync(
+  concatList,
+  entries.map(file => `file '${file.replace(/\\/g, '/')}'`).join('\n'),
+  'utf8'
+);
+
+const mainVideo = path.join(outDir, 'editable-demo.mp4');
+console.log('Concatenating editable-demo.mp4...');
+ffmpegArgs([
+  '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatList,
+  '-c', 'copy', '-movflags', '+faststart', mainVideo
+]);
+
+console.log('Generating layer media...');
+const layerImage = path.join(outDir, 'layer-image.png');
+ffmpegArgs([
+  '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x229933:s=640x360:d=1',
+  '-vf', `${label('IMAGE LAYER', 150, 56)},${movingBox('yellow', 0)}`,
+  '-frames:v', '1', layerImage
+]);
+
+const layerAudio = path.join(outDir, 'layer-audio.m4a');
+ffmpegArgs([
+  '-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=48000:duration=30',
+  '-af', 'volume=0.25', '-c:a', 'aac', '-b:a', '128k', layerAudio
+]);
+
+const layerVideo = path.join(outDir, 'layer-video.mp4');
+ffmpegArgs([
+  '-y', '-v', 'error',
+  '-f', 'lavfi', '-i', 'color=c=0x22AAAA:s=640x360:r=30:d=6',
+  '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=6',
+  '-vf', `${movingBox('magenta', 140)},${label('VIDEO LAYER', 40, 48)}`,
+  '-map', '0:v:0', '-map', '1:a:0',
+  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p',
+  '-c:a', 'aac', '-b:a', '128k', '-shortest', layerVideo
+]);
+
+const readme = `# Editable demo media
+
+Generated by \`npm run make:demo\`. All files are local and safe to edit/delete.
+
+## Files
+
+- **editable-demo.mp4** — 28-second 720p source with a 16:9 frame and audio.
+- **layer-video.mp4** — 6-second full-screen video continuation with its own audio.
+- **layer-image.png** — full-screen still image continuation.
+- **layer-audio.m4a** — 30-second quiet audio layer.
+
+## Built-in test moments
+
+| Time | What is there | What it should test |
+| --- | --- | --- |
+| 0–6s | Red “SCENE A” + 440 Hz tone | normal footage, strong thumbnail candidate |
+| 6–10s | Green static frame + silence | dead-air/static auto-trim |
+| 10–14s | Blue “SCENE B” + 660 Hz tone | normal footage |
+| 14–20s | Exact copy of 0–6s | duplicate-footage detection |
+| 20–24s | Purple static frame + silence | second auto-trim region |
+| 24–28s | Orange “SCENE C” + 880 Hz tone | normal footage |
+
+## Suggested walkthrough
+
+1. Open **editable-demo.mp4**. Let auto-detect finish.
+2. Check that the two silence/static gaps and the pasted 14–20s duplicate are listed as removable.
+3. Watch the preview: it should jump over removed sections.
+4. Add two red marks at about 11s and 13s, then use **Remove** to restore that range.
+5. Drag the teal clip-edge handles and use **+ Add back** under Removed parts.
+6. Add three layers and drop **layer-video.mp4**, **layer-image.png** and **layer-audio.m4a** onto them.
+7. Render at 360p and 4K to verify presets, full-screen layers and mixed audio.
+`;
+fs.writeFileSync(path.join(outDir, 'README.md'), readme, 'utf8');
+
+fs.rmSync(tmpDir, { recursive: true, force: true });
+
+for (const file of [mainVideo, layerVideo, layerImage, layerAudio]) {
+  const size = fs.statSync(file).size;
+  console.log(`${path.basename(file)}: ${(size / 1024 / 1024).toFixed(2)} MB`);
+}
+console.log('EDITABLE DEMO READY');

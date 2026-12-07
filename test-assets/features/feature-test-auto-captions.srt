@@ -1,0 +1,47 @@
+1
+00:00:00,000 --> 00:00:02,640
+Welcome to Thumbnail Studio.
+
+2
+00:00:02,640 --> 00:00:05,360
+This is the feature test video.
+
+3
+00:00:05,360 --> 00:00:09,360
+This red intro scene is kept in the final edit.
+
+4
+00:00:15,680 --> 00:00:18,400
+This blue middle scene is kept.
+
+5
+00:00:18,400 --> 00:00:22,720
+The silent gap you just skipped was detected automatically.
+
+6
+00:00:24,240 --> 00:00:26,960
+Welcome to Thumbnail Studio.
+
+7
+00:00:26,960 --> 00:00:29,680
+This is the feature test video.
+
+8
+00:00:29,680 --> 00:00:33,680
+This red intro scene is kept in the final edit.
+
+9
+00:00:35,040 --> 00:00:37,120
+Back to the kept edit.
+
+10
+00:00:37,120 --> 00:00:41,120
+The pasted duplicate was removed automatically.
+
+11
+00:00:47,440 --> 00:00:50,400
+This ending scene is also kept.
+
+12
+00:00:50,400 --> 00:00:56,800
+Subtitles can be generated offline or imported from a subtitle file.

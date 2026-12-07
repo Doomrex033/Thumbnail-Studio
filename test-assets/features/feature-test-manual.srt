@@ -1,0 +1,31 @@
+1
+00:00:00,500 --> 00:00:11,600
+Manual caption one: the intro plays as expected.
+
+2
+00:00:11,500 --> 00:00:18,000
+This manual caption spans the cut and should reappear after it.
+
+3
+00:00:12,500 --> 00:00:16,500
+This manual caption is inside the first silent gap and should disappear.
+
+4
+00:00:18,500 --> 00:00:26,500
+The middle scene caption stays in sync after automatic cuts.
+
+5
+00:00:27,600 --> 00:00:30,200
+This caption is inside duplicate footage and should disappear.
+
+6
+00:00:39,500 --> 00:00:46,500
+Back in the kept edit, the timeline continues after the duplicate.
+
+7
+00:00:47,500 --> 00:00:51,500
+This caption is inside the second silent gap and should disappear.
+
+8
+00:00:52,500 --> 00:01:02,600
+The ending caption follows the edited output timeline.
