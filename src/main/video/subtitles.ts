@@ -3,12 +3,18 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
-import { normalizeCues, parseSubtitleText } from '../../shared/subtitles';
+import { normalizeCues, parseSubtitleText, parseWhisperJson } from '../../shared/subtitles';
 import { unpackedBinary } from '../util/binary';
 import { assetRoot } from '../util/assets';
 import type { SubtitleCue, VideoInfo } from '../../shared/types';
 
 const WHISPER_MODEL = 'ggml-small.en-q5_1.bin';
+
+/** DTW model names understood by whisper.cpp, keyed by GGUF filename. */
+const DTW_MODEL_BY_FILE: Record<string, string> = {
+  'ggml-small.en-q5_1.bin': 'small.en',
+  'ggml-large-v3-turbo-q5_0.bin': 'large-v3-turbo'
+};
 
 function whisperDir(): string {
   return path.join(assetRoot(), 'assets', 'whisper');
@@ -57,23 +63,27 @@ function transcribeWithWhisper(
   wavPath: string,
   outputBase: string,
   threads: number,
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  wordTimestamps = true
 ): Promise<void> {
   const binary = whisperBinary();
   const model = whisperModel();
+  const dtwModel = DTW_MODEL_BY_FILE[WHISPER_MODEL];
+  const args = [
+    '-m', model,
+    '-f', wavPath,
+    '-l', 'en',
+    '-osrt',
+    ...(wordTimestamps && dtwModel ? ['-ojf', '-dtw', dtwModel, '-nfa'] : []),
+    '-of', outputBase,
+    '-t', String(threads),
+    '-bs', '5',
+    '-bo', '5',
+    '-sns',
+    '-pp'
+  ];
   return new Promise((resolve, reject) => {
-    const proc = spawn(binary, [
-      '-m', model,
-      '-f', wavPath,
-      '-l', 'en',
-      '-osrt',
-      '-of', outputBase,
-      '-t', String(threads),
-      '-bs', '5',
-      '-bo', '5',
-      '-sns',
-      '-pp'
-    ], {
+    const proc = spawn(binary, args, {
       cwd: whisperDir(),
       windowsHide: true
     });
@@ -110,7 +120,8 @@ function transcribeWithWhisper(
  */
 export async function generateSubtitles(
   video: VideoInfo,
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  options: { wordTimestamps?: boolean } = {}
 ): Promise<SubtitleCue[]> {
   if (process.platform !== 'win32') {
     throw new Error('Automatic captions use a bundled Windows speech engine. Import an SRT or VTT file on this platform.');
@@ -126,22 +137,36 @@ export async function generateSubtitles(
   try {
     const wavPath = path.join(dir, 'audio.wav');
     const outputBase = path.join(dir, 'captions');
+    const wordTimestamps = options.wordTimestamps !== false;
 
     onProgress?.('Extracting the audio track…');
     await extractAudio(video.path, wavPath);
 
     const threads = Math.max(1, Math.min(8, os.cpus().length || 4));
     onProgress?.('Loading the offline speech model…');
-    await transcribeWithWhisper(wavPath, outputBase, threads, onProgress);
+    await transcribeWithWhisper(wavPath, outputBase, threads, onProgress, wordTimestamps);
 
-    let srt = '';
-    try {
-      srt = await readFile(`${outputBase}.srt`, 'utf8');
-    } catch {
-      // Treated as "no speech found" below.
+    // Prefer DTW word timings from the JSON output, but keep SRT as a fallback
+    // so captions still work if a future whisper build changes the JSON shape.
+    let cues: SubtitleCue[] = [];
+    if (wordTimestamps) {
+      try {
+        const json = await readFile(`${outputBase}.json`, 'utf8');
+        cues = parseWhisperJson(json, video.duration);
+      } catch {
+        // Treated as "no JSON output" and retried with SRT below.
+      }
+    }
+    if (!cues.length) {
+      let srt = '';
+      try {
+        srt = await readFile(`${outputBase}.srt`, 'utf8');
+      } catch {
+        // Treated as "no speech found" below.
+      }
+      cues = normalizeCues(parseSubtitleText(srt), video.duration);
     }
 
-    const cues = normalizeCues(parseSubtitleText(srt), video.duration);
     if (!cues.length) {
       throw new Error('No clear speech was detected in this video. You can import an SRT or VTT file instead.');
     }

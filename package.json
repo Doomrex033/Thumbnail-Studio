@@ -21,6 +21,10 @@
     "test:no-audio": "tsx scripts/no-audio-test.ts",
     "test:timeline": "tsx scripts/timeline-test.ts",
     "test:subtitles": "tsx scripts/subtitle-test.ts",
+    "test:scoring": "tsx scripts/scoring-test.ts",
+    "test:short": "tsx scripts/short-render-test.ts",
+    "test:face": "tsx scripts/face-test.ts",
+    "test:model-pack": "tsx scripts/model-pack-test.ts",
     "test:translation": "tsx scripts/translation-test.ts",
     "test:render-quality": "tsx scripts/render-quality-test.ts",
     "test:player-render": "tsx scripts/player-render-test.tsx",
@@ -37,6 +41,7 @@
     "electron-store": "^8.2.0",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",
+    "onnxruntime-node": "1.30.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

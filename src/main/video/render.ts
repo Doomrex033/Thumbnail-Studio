@@ -1,9 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import ffmpegPath from 'ffmpeg-static';
 import {
   audioMixSegments,
   extensionAudioSegments,
@@ -13,7 +11,7 @@ import {
 } from '../../shared/audio';
 import { cuesToAss } from '../../shared/subtitles';
 import { keepSegments, totalKept } from '../../shared/timeline';
-import { unpackedBinary } from '../util/binary';
+import { ffmpegBinary, qualityToCrf, supportsAacMf } from './ffmpeg-util';
 import type { AudioLayer, RenderOptions, SubtitleCue, TrimRegion, VideoInfo } from '../../shared/types';
 
 const RES: Record<string, [number, number]> = {
@@ -25,28 +23,6 @@ const RES: Record<string, [number, number]> = {
   '4k': [3840, 2160]
 };
 
-function qualityToCrf(quality: RenderOptions['quality']): number {
-  return quality === 'high' ? 18 : quality === 'fast' ? 28 : 23;
-}
-
-const execFileAsync = promisify(execFile);
-let aacMfSupport: Promise<boolean> | undefined;
-
-/**
- * The native AAC encoder cannot reach 320 kbps at 48 kHz: one AAC frame holds
- * at most 6144 bits, and 48 kHz only has ~47 frames per second. Media
- * Foundation's AAC encoder does honour 320 kbps, so use it when this ffmpeg
- * build can actually open it, and fall back to the native encoder otherwise.
- */
-function supportsAacMf(binary: string): Promise<boolean> {
-  aacMfSupport ??= execFileAsync(binary, [
-    '-hide_banner', '-v', 'error',
-    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '0.1',
-    '-c:a', 'aac_mf', '-f', 'null', '-'
-  ]).then(() => true).catch(() => false);
-  return aacMfSupport;
-}
-
 export async function renderVideo(
   video: VideoInfo,
   removeRegions: TrimRegion[],
@@ -55,7 +31,7 @@ export async function renderVideo(
   onProgress: (p: number) => void,
   subtitles: SubtitleCue[] = []
 ): Promise<string> {
-  const binary = unpackedBinary(ffmpegPath as string);
+  const binary = ffmpegBinary();
   await mkdir(options.outputDir, { recursive: true });
 
   const base = path.parse(video.name).name;

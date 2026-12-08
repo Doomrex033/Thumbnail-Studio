@@ -68,6 +68,13 @@ export interface TimelineMark {
   time: number;
 }
 
+/** One word with a best-effort timestamp, in seconds. */
+export interface SubtitleWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
 /**
  * One timed caption. Times are source-video seconds unless the cue has already
  * been mapped onto the edited output timeline.
@@ -77,7 +84,11 @@ export interface SubtitleCue {
   start: number;
   end: number;
   text: string;
+  /** Optional word timings (present when generated with DTW or estimated). */
+  words?: SubtitleWord[];
 }
+
+export type CaptionStyle = 'segments' | 'chunked';
 
 /** Where imported captions are timed: the original video or the edited output. */
 export type SubtitleTiming = 'source' | 'output';
@@ -109,6 +120,137 @@ export interface AppSettings {
   repeatSensitivity: number;
 }
 
+export interface ShortsSettings {
+  targetDuration: number;
+  minDuration: number;
+  maxDuration: number;
+  maxCandidates: number;
+  captions: boolean;
+  captionStyle: CaptionStyle;
+  cropMode: 'face' | 'center';
+  outputProfile: '1080x1920' | '720x1280';
+}
+
+export type ShortStatus = 'idle' | 'queued' | 'rendering' | 'done' | 'error';
+
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ShortCandidate {
+  id: string;
+  start: number;
+  end: number;
+  duration: number;
+  score: number;
+  title: string;
+  reasons: string[];
+  keywords: string[];
+  transcript: string;
+  faceCount: number;
+  crop: CropRect | null;
+  selected: boolean;
+  status: ShortStatus;
+  outputPath?: string;
+  error?: string;
+}
+
+export interface ShortsState {
+  settings: ShortsSettings;
+  candidates: ShortCandidate[];
+}
+
+export interface AssistantChapter {
+  time: number;
+  title: string;
+}
+
+export interface AssistantResult {
+  titles: string[];
+  description: string;
+  tags: string[];
+  hashtags: string[];
+  chapters: AssistantChapter[];
+  hook: string;
+  modelId: string;
+  generatedAt: string;
+}
+
+export interface ThumbnailCandidate {
+  id: string;
+  frameTime: number;
+  score: number;
+  path: string;
+  faceCount: number;
+  overlayText: string;
+  crop: CropRect | null;
+}
+
+export interface ThumbnailOverlay {
+  enabled: boolean;
+  text: string;
+  position: 'top' | 'center' | 'bottom';
+  fontSize: number;
+}
+
+export interface ShortRenderRequest {
+  videoPath: string;
+  candidate: ShortCandidate;
+  settings: ShortsSettings;
+  cues: SubtitleCue[];
+  outputDir: string;
+  index: number;
+}
+
+export interface ShortsAnalysis {
+  candidates: ShortCandidate[];
+  keywords: string[];
+  diagnostics: {
+    windowsEvaluated: number;
+    speechRateMedian: number;
+  };
+}
+
+export interface ModelPackInfo {
+  id: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  context: number;
+  license: string;
+  sha256: string;
+  installedAt: string;
+}
+
+export type LlmState = 'stopped' | 'loading' | 'ready' | 'error';
+
+export interface LlmStatus {
+  state: LlmState;
+  modelId: string | null;
+  error?: string;
+}
+
+export interface AssistantRequest {
+  videoPath: string;
+  cues: SubtitleCue[];
+  outputLanguage: string;
+  titleCount: number;
+  includeChapters: boolean;
+  tone: 'clear' | 'energetic' | 'technical' | 'friendly';
+}
+
+export interface AssistantModelOutput {
+  titles: string[];
+  description: string;
+  tags: string[];
+  hashtags: string[];
+  hook: string;
+  chapters: { index: number; title: string }[];
+}
+
 /** Everything a saved project needs to restore an editing session. */
 export interface EditableProject {
   videoPath: string;
@@ -123,7 +265,12 @@ export interface EditableProject {
   subtitleTracks: SubtitleTrack[];
   activeSubtitleTrackId: string;
   captionTargetLanguage: string;
+  captionStyle: CaptionStyle;
   thumbnail: ThumbnailResult | null;
+  assistant: AssistantResult | null;
+  shorts: ShortsState;
+  thumbnailCandidates: ThumbnailCandidate[];
+  thumbnailOverlay: ThumbnailOverlay;
 }
 
 /** On-disk `.tstudio` project file (plain UTF-8 JSON). */

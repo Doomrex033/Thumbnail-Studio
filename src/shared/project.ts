@@ -1,16 +1,26 @@
 import type {
   AudioLayer,
+  AssistantChapter,
+  AssistantResult,
+  CaptionStyle,
+  CropRect,
   EditableProject,
   ProjectFile,
   RenderOptions,
+  ShortCandidate,
+  ShortsSettings,
+  ShortsState,
   SubtitleCue,
   SubtitleTrack,
+  SubtitleWord,
+  ThumbnailCandidate,
+  ThumbnailOverlay,
   ThumbnailResult,
   TimelineMark,
   TrimRegion
 } from './types';
 
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 export const PROJECT_EXTENSION = 'tstudio';
 
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
@@ -19,6 +29,29 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   fps: 'source',
   audioBitrate: '192k',
   outputDir: ''
+};
+
+export const DEFAULT_SHORTS_SETTINGS: ShortsSettings = {
+  targetDuration: 30,
+  minDuration: 20,
+  maxDuration: 60,
+  maxCandidates: 8,
+  captions: true,
+  captionStyle: 'chunked',
+  cropMode: 'face',
+  outputProfile: '1080x1920'
+};
+
+export const DEFAULT_SHORTS_STATE: ShortsState = {
+  settings: DEFAULT_SHORTS_SETTINGS,
+  candidates: []
+};
+
+export const DEFAULT_THUMBNAIL_OVERLAY: ThumbnailOverlay = {
+  enabled: false,
+  text: '',
+  position: 'bottom',
+  fontSize: 64
 };
 
 const RESOLUTIONS = new Set<RenderOptions['resolution']>([
@@ -30,6 +63,8 @@ const AUDIO_BITRATES = new Set<RenderOptions['audioBitrate']>(['192k', '320k']);
 const TRIM_TYPES = new Set<TrimRegion['type']>(['silence', 'repeat', 'manual']);
 const TIMINGS = new Set<SubtitleTrack['timing']>(['source', 'output']);
 const ORIGINS = new Set<SubtitleTrack['origin']>(['auto', 'imported']);
+const CAPTION_STYLES = new Set<CaptionStyle>(['segments', 'chunked']);
+const SHORT_STATUSES = new Set<ShortCandidate['status']>(['idle', 'queued', 'rendering', 'done', 'error']);
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -87,16 +122,182 @@ function copyMark(mark: unknown): TimelineMark | null {
   return { id: text(value.id, `mark-${time}`), time };
 }
 
+function copyWord(word: unknown): SubtitleWord | null {
+  if (!word || typeof word !== 'object') return null;
+  const value = word as Partial<SubtitleWord>;
+  const label = text(value.text).replace(/\s+/g, ' ').trim();
+  if (!label) return null;
+  const start = Math.max(0, number(value.start));
+  const end = Math.max(start, number(value.end));
+  return { text: label, start, end };
+}
+
 function copyCue(cue: unknown, index: number): SubtitleCue | null {
   if (!cue || typeof cue !== 'object') return null;
   const value = cue as Partial<SubtitleCue>;
   const start = Math.max(0, number(value.start));
   const end = Math.max(start, number(value.end));
+  const words = Array.isArray(value.words)
+    ? value.words
+        .flatMap(word => {
+          const copied = copyWord(word);
+          return copied ? [copied] : [];
+        })
+        .map(word => ({
+          text: word.text,
+          start: Math.min(end, Math.max(start, word.start)),
+          end: Math.min(end, Math.max(start, word.end))
+        }))
+    : [];
   return {
     id: text(value.id, `cue-${index}`),
     start,
     end,
-    text: text(value.text)
+    text: text(value.text),
+    ...(words.length ? { words } : {})
+  };
+}
+
+function copyCrop(value: unknown): CropRect | null {
+  if (!value || typeof value !== 'object') return null;
+  const crop = value as Partial<CropRect>;
+  const w = Math.max(2, Math.trunc(number(crop.w)));
+  const h = Math.max(2, Math.trunc(number(crop.h)));
+  return {
+    x: Math.max(0, Math.trunc(number(crop.x))),
+    y: Math.max(0, Math.trunc(number(crop.y))),
+    w,
+    h
+  };
+}
+
+function stringList(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    const label = text(item).trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function copyShorts(value: unknown, duration: number): ShortsState {
+  const raw = value && typeof value === 'object' ? (value as Partial<ShortsState>) : {};
+  const settingsValue = raw.settings && typeof raw.settings === 'object'
+    ? (raw.settings as Partial<ShortsSettings>)
+    : {};
+  const minDuration = Math.min(300, Math.max(5, number(settingsValue.minDuration, DEFAULT_SHORTS_SETTINGS.minDuration)));
+  const maxDuration = Math.min(600, Math.max(minDuration, number(settingsValue.maxDuration, DEFAULT_SHORTS_SETTINGS.maxDuration)));
+  const settings: ShortsSettings = {
+    targetDuration: Math.min(maxDuration, Math.max(minDuration, number(settingsValue.targetDuration, DEFAULT_SHORTS_SETTINGS.targetDuration))),
+    minDuration,
+    maxDuration,
+    maxCandidates: Math.min(24, Math.max(1, Math.trunc(number(settingsValue.maxCandidates, DEFAULT_SHORTS_SETTINGS.maxCandidates)))),
+    captions: settingsValue.captions === undefined ? DEFAULT_SHORTS_SETTINGS.captions : Boolean(settingsValue.captions),
+    captionStyle: CAPTION_STYLES.has(settingsValue.captionStyle as CaptionStyle)
+      ? (settingsValue.captionStyle as CaptionStyle)
+      : DEFAULT_SHORTS_SETTINGS.captionStyle,
+    cropMode: settingsValue.cropMode === 'center' ? 'center' : 'face',
+    outputProfile: settingsValue.outputProfile === '720x1280' ? '720x1280' : '1080x1920'
+  };
+
+  const seen = new Set<string>();
+  const candidates = Array.isArray(raw.candidates)
+    ? raw.candidates.flatMap((candidate, index) => {
+        if (!candidate || typeof candidate !== 'object') return [];
+        const short = candidate as Partial<ShortCandidate>;
+        const start = Math.max(0, duration > 0 ? Math.min(number(short.start), duration) : number(short.start));
+        const end = Math.max(start, duration > 0 ? Math.min(number(short.end), duration) : number(short.end));
+        if (end - start < 1) return [];
+        let id = text(short.id, `short-${index + 1}`);
+        while (seen.has(id)) id = `${id}-${index + 1}`;
+        seen.add(id);
+        const status = SHORT_STATUSES.has(short.status as ShortCandidate['status'])
+          ? (short.status as ShortCandidate['status'])
+          : 'idle';
+        const outputPath = text(short.outputPath).trim();
+        const error = text(short.error).trim();
+        return [{
+          id,
+          start,
+          end,
+          duration: end - start,
+          score: Math.min(1, Math.max(0, number(short.score))),
+          title: text(short.title).trim(),
+          reasons: stringList(short.reasons, 12),
+          keywords: stringList(short.keywords, 24),
+          transcript: text(short.transcript),
+          faceCount: Math.max(0, Math.trunc(number(short.faceCount))),
+          crop: copyCrop(short.crop),
+          selected: Boolean(short.selected),
+          status,
+          ...(outputPath ? { outputPath } : {}),
+          ...(error ? { error } : {})
+        }];
+      })
+    : [];
+
+  return { settings, candidates };
+}
+
+function copyAssistant(value: unknown): AssistantResult | null {
+  if (!value || typeof value !== 'object') return null;
+  const assistant = value as Partial<AssistantResult>;
+  const titles = stringList(assistant.titles, 10);
+  const description = text(assistant.description).trim();
+  if (!titles.length && !description) return null;
+  const chapters = Array.isArray(assistant.chapters)
+    ? assistant.chapters.flatMap(chapter => {
+        if (!chapter || typeof chapter !== 'object') return [];
+        const item = chapter as Partial<AssistantChapter>;
+        const title = text(item.title).trim();
+        if (!title) return [];
+        return [{ time: Math.max(0, number(item.time)), title }];
+      })
+    : [];
+  return {
+    titles,
+    description,
+    tags: stringList(assistant.tags, 30),
+    hashtags: stringList(assistant.hashtags, 10),
+    chapters: chapters.sort((a, b) => a.time - b.time),
+    hook: text(assistant.hook),
+    modelId: text(assistant.modelId),
+    generatedAt: text(assistant.generatedAt)
+  };
+}
+
+function copyThumbnailCandidate(value: unknown, index: number, duration: number): ThumbnailCandidate | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Partial<ThumbnailCandidate>;
+  const preview = text(candidate.path).trim();
+  if (!preview) return null;
+  return {
+    id: text(candidate.id, `thumb-${index + 1}`),
+    frameTime: duration > 0
+      ? Math.min(duration, Math.max(0, number(candidate.frameTime)))
+      : Math.max(0, number(candidate.frameTime)),
+    score: Math.min(1, Math.max(0, number(candidate.score))),
+    path: preview,
+    faceCount: Math.max(0, Math.trunc(number(candidate.faceCount))),
+    overlayText: text(candidate.overlayText),
+    crop: copyCrop(candidate.crop)
+  };
+}
+
+function copyThumbnailOverlay(value: unknown): ThumbnailOverlay {
+  const overlay = value && typeof value === 'object' ? (value as Partial<ThumbnailOverlay>) : {};
+  return {
+    enabled: Boolean(overlay.enabled),
+    text: text(overlay.text),
+    position: overlay.position === 'top' || overlay.position === 'center' ? overlay.position : 'bottom',
+    fontSize: Math.min(200, Math.max(12, number(overlay.fontSize, DEFAULT_THUMBNAIL_OVERLAY.fontSize)))
   };
 }
 
@@ -244,9 +445,16 @@ export function normalizeEditableProject(
     clipOut = Math.max(clipIn, clipOut);
   }
 
-  const activeSubtitleTrackId = subtitleTracks.some(track => track.id === value.activeSubtitleTrackId)
+   const activeSubtitleTrackId = subtitleTracks.some(track => track.id === value.activeSubtitleTrackId)
     ? text(value.activeSubtitleTrackId)
     : subtitleTracks[0]?.id ?? '';
+
+  const thumbnailCandidates = Array.isArray(value.thumbnailCandidates)
+    ? value.thumbnailCandidates.flatMap((candidate, index) => {
+        const copied = copyThumbnailCandidate(candidate, index, duration);
+        return copied ? [copied] : [];
+      })
+    : [];
 
   return {
     videoPath: text(value.videoPath),
@@ -261,7 +469,14 @@ export function normalizeEditableProject(
     subtitleTracks,
     activeSubtitleTrackId,
     captionTargetLanguage: text(value.captionTargetLanguage, 'original'),
-    thumbnail: copyThumbnail(value.thumbnail)
+    captionStyle: CAPTION_STYLES.has(value.captionStyle as CaptionStyle)
+      ? (value.captionStyle as CaptionStyle)
+      : 'segments',
+    thumbnail: copyThumbnail(value.thumbnail),
+    assistant: copyAssistant(value.assistant),
+    shorts: copyShorts(value.shorts, duration),
+    thumbnailCandidates,
+    thumbnailOverlay: copyThumbnailOverlay(value.thumbnailOverlay)
   };
 }
 
@@ -325,11 +540,15 @@ export function projectSnapshot(project: EditableProject): string {
         id: cue.id,
         start: cue.start,
         end: cue.end,
-        text: cue.text
+        text: cue.text,
+        ...(cue.words
+          ? { words: cue.words.map(word => ({ text: word.text, start: word.start, end: word.end })) }
+          : {})
       }))
     })),
     activeSubtitleTrackId: value.activeSubtitleTrackId,
     captionTargetLanguage: value.captionTargetLanguage,
+    captionStyle: value.captionStyle,
     thumbnail: value.thumbnail
       ? {
           path: value.thumbnail.path,
@@ -337,7 +556,49 @@ export function projectSnapshot(project: EditableProject): string {
           confidence: value.thumbnail.confidence,
           frameTime: value.thumbnail.frameTime
         }
-      : null
+      : null,
+    assistant: value.assistant
+      ? {
+          titles: value.assistant.titles,
+          description: value.assistant.description,
+          tags: value.assistant.tags,
+          hashtags: value.assistant.hashtags,
+          chapters: value.assistant.chapters.map(chapter => ({ time: chapter.time, title: chapter.title })),
+          hook: value.assistant.hook,
+          modelId: value.assistant.modelId,
+          generatedAt: value.assistant.generatedAt
+        }
+      : null,
+    shorts: {
+      settings: value.shorts.settings,
+      candidates: value.shorts.candidates.map(candidate => ({
+        id: candidate.id,
+        start: candidate.start,
+        end: candidate.end,
+        duration: candidate.duration,
+        score: candidate.score,
+        title: candidate.title,
+        reasons: candidate.reasons,
+        keywords: candidate.keywords,
+        transcript: candidate.transcript,
+        faceCount: candidate.faceCount,
+        crop: candidate.crop,
+        selected: candidate.selected,
+        status: candidate.status,
+        outputPath: candidate.outputPath ?? '',
+        error: candidate.error ?? ''
+      }))
+    },
+    thumbnailCandidates: value.thumbnailCandidates.map(candidate => ({
+      id: candidate.id,
+      frameTime: candidate.frameTime,
+      score: candidate.score,
+      path: candidate.path,
+      faceCount: candidate.faceCount,
+      overlayText: candidate.overlayText,
+      crop: candidate.crop
+    })),
+    thumbnailOverlay: value.thumbnailOverlay
   });
 }
 

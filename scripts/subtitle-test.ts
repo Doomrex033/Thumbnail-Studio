@@ -6,6 +6,7 @@
  */
 import {
   activeCueAt,
+  chunkCues,
   cuesToAss,
   cuesToSrt,
   cuesToSubtitleText,
@@ -18,6 +19,8 @@ import {
   mergeCues,
   parseSubtitleText,
   parseSubtitleTime,
+  parseWhisperJson,
+  sliceCuesForRange,
   subtitleLanguageLabel,
   TRANSLATABLE_LANGUAGES,
   translationLanguageCode
@@ -201,5 +204,86 @@ expect(cuesToAss([{ id: 'x', start: 0, end: 1, text: 'A\\B {c}' }]).includes('A\
   'ASS special characters should be escaped.');
 expect(cuesToAss([{ id: 'n', start: 0, end: 1, text: 'Line one\nLine two' }]).includes('Line one\\NLine two'),
   'ASS newlines should become \\N.');
+expect(ass.includes('Style: Default,Arial,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,3,0,2,60,60,60,1'),
+  'Default ASS style must stay byte-for-byte compatible with the 16:9 exporter.');
+
+// Vertical shorts style options.
+const verticalAss = cuesToAss(
+  [{ id: 'v', start: 0, end: 2, text: 'This is a fairly long caption line for vertical mode' }],
+  { playResX: 1080, playResY: 1920, alignment: 2, marginL: 90, marginR: 90, marginV: 220, outline: 4, bold: 1, maxLineChars: 20 }
+);
+expect(verticalAss.includes('PlayResX: 1080') && verticalAss.includes('PlayResY: 1920'),
+  'Vertical ASS should use a 1080x1920 script space.');
+expect(verticalAss.includes(',1,0,0,0,100,100,0,0,1,4,0,2,90,90,220,1'),
+  'Vertical ASS should carry bold, outline, alignment and margins.');
+const wrapped = verticalAss.split('\n').find(line => line.startsWith('Dialogue:')) ?? '';
+expect(wrapped.includes('\\N') && (wrapped.match(/\\N/g) || []).length === 1,
+  'Long vertical captions should wrap into exactly two lines.');
+
+// Whisper JSON with DTW timestamps (centiseconds).
+const whisperJson = JSON.stringify({
+  transcription: [{
+    offsets: { from: 0, to: 2000 },
+    text: ' Thumbnail Studio is great.',
+    tokens: [
+      { text: ' Th', offsets: { from: 0, to: 200 }, t_dtw: 10 },
+      { text: 'umb', offsets: { from: 200, to: 400 }, t_dtw: 20 },
+      { text: 'nail', offsets: { from: 400, to: 600 }, t_dtw: 30 },
+      { text: ' Studio', offsets: { from: 600, to: 900 }, t_dtw: 60 },
+      { text: ' is', offsets: { from: 900, to: 1100 }, t_dtw: 90 },
+      { text: ' great', offsets: { from: 1100, to: 1600 }, t_dtw: 110 },
+      { text: '.', offsets: { from: 1600, to: 1650 }, t_dtw: -1 }
+    ]
+  }]
+});
+const whisperCues = parseWhisperJson(whisperJson, 10);
+expect(whisperCues.length === 1, 'Whisper JSON should produce one cue.');
+expect(whisperCues[0].words?.map(word => word.text).join('|') === 'Thumbnail|Studio|is|great.',
+  'Sub-word whisper tokens should merge into whole words.');
+expect(Math.abs((whisperCues[0].words?.[0].start ?? -1) - 0.1) < 0.001,
+  'DTW centiseconds should become seconds.');
+expect(Math.abs((whisperCues[0].words?.[3].end ?? -1) - 1.65) < 0.01,
+  'The last merged word should end at its token end.');
+
+// A build without DTW falls back to proportional word timing.
+const fallbackJson = JSON.stringify({
+  transcription: [{
+    offsets: { from: 0, to: 3000 },
+    text: 'Alpha beta gamma',
+    tokens: [
+      { text: ' Alpha', offsets: { from: 0, to: 1000 }, t_dtw: -1 },
+      { text: ' beta', offsets: { from: 1000, to: 2000 }, t_dtw: -1 },
+      { text: ' gamma', offsets: { from: 2000, to: 3000 }, t_dtw: -1 }
+    ]
+  }]
+});
+const fallbackCue = parseWhisperJson(fallbackJson, 5)[0];
+expect(fallbackCue.words?.length === 3, 'Fallback timing should keep every word.');
+expect(Math.abs((fallbackCue.words?.[0].start ?? -1)) < 0.001 &&
+  Math.abs((fallbackCue.words?.[2].end ?? -1) - 3) < 0.001,
+  'Fallback word timings should cover the cue range.');
+
+// Chunked captions and slicing for shorts.
+const wordCue: SubtitleCue = {
+  id: 'w',
+  start: 0,
+  end: 7,
+  text: 'one two three four five six seven',
+  words: 'one two three four five six seven'.split(' ').map((text, index) => ({
+    text,
+    start: index,
+    end: index + 0.9
+  }))
+};
+const chunks = chunkCues([wordCue], 3);
+expect(chunks.length === 3, `Seven words in threes should produce three chunks, got ${chunks.length}.`);
+expect(chunks[0].text === 'one two three' && chunks[2].text === 'seven', 'Chunk text should keep word order.');
+const sliced = sliceCuesForRange([wordCue], 2.5, 4.95);
+expect(sliced.length === 1, 'A cue overlapping the short range should be sliced.');
+expect(sliced[0].start === 0 && Math.abs(sliced[0].end - 2.45) < 0.001,
+  'Sliced cue times should be relative to the short start.');
+expect(Math.abs((sliced[0].words?.[2].end ?? -1) - 2.4) < 0.001,
+  'Sliced word times should be rebased and clamped.');
+expect(sliced[0].text === 'three four five', `Boundary words should be trimmed, got "${sliced[0].text}".`);
 
 console.log('SUBTITLE TEST PASSED');
