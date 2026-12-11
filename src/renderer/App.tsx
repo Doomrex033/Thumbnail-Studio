@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type {
   AppInfo,
   AppSettings,
+  AssistantResult,
   AudioClip,
   AudioLayer,
+  CaptionStyle,
   EditableProject,
   ProjectFile,
   RenderOptions,
   ReportAttachment,
+  ShortsState,
   SubtitleCue,
   SubtitleTiming,
   SubtitleTrack,
+  ThumbnailCandidate,
+  ThumbnailOverlay,
   ThumbnailResult,
   TimelineMark,
   TrimRegion,
@@ -22,6 +27,8 @@ import { extensionDuration, mediaEnd, sourceTimeForPlayback } from '../shared/au
 import {
   createProjectFile,
   DEFAULT_RENDER_OPTIONS,
+  DEFAULT_SHORTS_SETTINGS,
+  DEFAULT_THUMBNAIL_OVERLAY,
   fileStem,
   normalizeEditableProject,
   projectNameFromPath,
@@ -37,6 +44,9 @@ import {
   translationLanguageCode
 } from '../shared/subtitles';
 import { PreviewPlayer, type PreviewPlayerHandle } from './components/PreviewPlayer';
+import { ShortsPanel } from './components/ShortsPanel';
+import { AssistantPanel } from './components/AssistantPanel';
+import { ThumbnailAiPanel } from './components/ThumbnailAiPanel';
 import { Icon, type IconName } from './components/Icons';
 import { Modal } from './components/Modal';
 
@@ -58,6 +68,10 @@ function nextSubtitleTrackId(): string {
 }
 
 const defaultRender: RenderOptions = { ...DEFAULT_RENDER_OPTIONS };
+
+function emptyShortsState(): ShortsState {
+  return { settings: { ...DEFAULT_SHORTS_SETTINGS }, candidates: [] };
+}
 
 type MenuName = '' | 'file' | 'help';
 type PendingIntent =
@@ -134,10 +148,15 @@ export function App() {
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState('');
   const [captionTargetLanguage, setCaptionTargetLanguage] = useState('original');
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyle>('segments');
   const [captionTranslations, setCaptionTranslations] = useState<Record<string, SubtitleCue[]>>({});
   const [translationBusy, setTranslationBusy] = useState(false);
   const [subtitleStatus, setSubtitleStatus] = useState('');
   const [subtitleBusy, setSubtitleBusy] = useState(false);
+  const [shorts, setShorts] = useState<ShortsState>(emptyShortsState);
+  const [assistant, setAssistant] = useState<AssistantResult | null>(null);
+  const [thumbnailCandidates, setThumbnailCandidates] = useState<ThumbnailCandidate[]>([]);
+  const [thumbnailOverlay, setThumbnailOverlay] = useState<ThumbnailOverlay>({ ...DEFAULT_THUMBNAIL_OVERLAY });
   const [rendering, setRendering] = useState(false);
   const [showResult, setShowResult] = useState(false);
   const [projectPath, setProjectPath] = useState('');
@@ -209,7 +228,12 @@ export function App() {
     subtitleTracks,
     activeSubtitleTrackId: activeSubtitleTrack?.id ?? activeSubtitleTrackId,
     captionTargetLanguage,
-    thumbnail: thumbnail ? { ...thumbnail } : null
+    captionStyle,
+    thumbnail: thumbnail ? { ...thumbnail } : null,
+    assistant,
+    shorts,
+    thumbnailCandidates,
+    thumbnailOverlay
   }, video?.duration ?? 0), [
     video?.path,
     video?.duration,
@@ -225,7 +249,12 @@ export function App() {
     activeSubtitleTrack?.id,
     activeSubtitleTrackId,
     captionTargetLanguage,
-    thumbnail
+    captionStyle,
+    thumbnail,
+    assistant,
+    shorts,
+    thumbnailCandidates,
+    thumbnailOverlay
   ]);
   const currentSnapshot = useMemo(() => projectSnapshot(currentProject), [currentProject]);
   const dirty = Boolean(video) && currentSnapshot !== savedSnapshot;
@@ -396,10 +425,15 @@ export function App() {
     setSubtitleTracks([]);
     setActiveSubtitleTrackId('');
     setCaptionTargetLanguage('original');
+    setCaptionStyle('segments');
     setCaptionTranslations({});
     setSubtitleStatus('');
     setSubtitleBusy(false);
     setTranslationBusy(false);
+    setShorts(emptyShortsState());
+    setAssistant(null);
+    setThumbnailCandidates([]);
+    setThumbnailOverlay({ ...DEFAULT_THUMBNAIL_OVERLAY });
     setOutput('');
     setProgress(0);
     setShowResult(false);
@@ -520,9 +554,14 @@ export function App() {
       setSubtitleTracks(editable.subtitleTracks);
       setActiveSubtitleTrackId(editable.activeSubtitleTrackId);
       setCaptionTargetLanguage(editable.captionTargetLanguage);
+      setCaptionStyle(editable.captionStyle);
       setCaptionTranslations({});
       setThumbnail(editable.thumbnail);
       setThumbUrl('');
+      setShorts(editable.shorts);
+      setAssistant(editable.assistant);
+      setThumbnailCandidates(editable.thumbnailCandidates);
+      setThumbnailOverlay(editable.thumbnailOverlay);
       let effectiveThumbnail = editable.thumbnail;
       if (editable.thumbnail?.path) {
         try {
@@ -828,6 +867,11 @@ export function App() {
     if (!video) return;
     playerRef.current?.playRange(start, end, label);
     setLog(`Playing ${label} (${fmtPrecise(start)} → ${fmtPrecise(end)}). The cut stays removed.`);
+  }
+
+  async function applyComposedThumbnail(result: ThumbnailResult) {
+    setThumbnail(result);
+    setThumbUrl(await window.studio.readDataUrl(result.path));
   }
 
   async function generateCaptions() {
@@ -1840,6 +1884,22 @@ export function App() {
                   Auto-select
                 </button>
               </div>
+              {video && (
+                <ThumbnailAiPanel
+                  video={video}
+                  cues={subtitleTiming === 'source' ? displayCues : []}
+                  outputDir={renderOpts.outputDir || settings?.outputDir || ''}
+                  candidates={thumbnailCandidates}
+                  overlay={thumbnailOverlay}
+                  onCandidates={setThumbnailCandidates}
+                  onOverlay={setThumbnailOverlay}
+                  onResult={result => { void applyComposedThumbnail(result); }}
+                  onNotify={message => {
+                    setLog(message);
+                    showToast(message);
+                  }}
+                />
+              )}
               <div className="log card-hint">
                 PNG, JPG, WebP, GIF or AVIF. Your pick is saved next to the automatic thumbnail
                 and only changes the cover, never the video.
@@ -2075,6 +2135,35 @@ export function App() {
               )}
               {log && <div className="log card-log">{log}</div>}
             </section>
+
+            <AssistantPanel
+              video={video}
+              cues={subtitleTiming === 'source' ? displayCues : []}
+              value={assistant}
+              onChange={setAssistant}
+              onUseTitle={title => {
+                setProjectName(title);
+                showToast('Project name updated');
+              }}
+              onNotify={message => {
+                setLog(message);
+                showToast(message);
+              }}
+            />
+
+            <ShortsPanel
+              video={video}
+              cues={subtitleTiming === 'source' ? displayCues : []}
+              keeps={keeps}
+              outputDir={renderOpts.outputDir || settings?.outputDir || ''}
+              state={shorts}
+              onChange={setShorts}
+              onPreview={previewCut}
+              onNotify={message => {
+                setLog(message);
+                showToast(message);
+              }}
+            />
           </aside>
         </div>
       )}
@@ -2166,8 +2255,14 @@ export function App() {
           <li><Icon name="check" size={14} /> Automatic dead-air and duplicate removal</li>
           <li><Icon name="check" size={14} /> Offline speech recognition and 20+ language caption translation</li>
           <li><Icon name="check" size={14} /> Multi-layer timeline with images, video and audio</li>
+          <li><Icon name="check" size={14} /> Face-aware AI thumbnails and vertical Auto-Shorts</li>
+          <li><Icon name="check" size={14} /> Offline AI assistant for titles, descriptions and chapters</li>
           <li><Icon name="check" size={14} /> Thumbnail selection, subtitle export and up to 4K rendering</li>
         </ul>
+        <p className="modal-hint">
+          AI features run locally. Model packs are optional and never uploaded. Download a pack, import it
+          in the AI Assistant card, and remove it any time to free disk space.
+        </p>
         <div className="about-meta">
           <div><span>Designed &amp; built by</span><strong>{DEVELOPER_NAME}</strong></div>
           <div><span>Contact</span><strong>{DEVELOPER_EMAIL}</strong></div>

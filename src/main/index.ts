@@ -1,17 +1,46 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { readFile, copyFile, mkdir, writeFile, stat } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { probeMedia, probeVideo } from './video/probe';
 import { generateThumbnail } from './video/thumbnail';
+import { generateThumbnailCandidates } from './video/thumbnail-candidates';
+import { composeThumbnail } from './video/thumbnail-compose';
+import { generateThumbnailPhrases } from './ai/thumbnail-phrases';
 import { detectTrimRegions } from './video/trim';
 import { renderVideo } from './video/render';
 import { generateSubtitles } from './video/subtitles';
 import { translateCues } from './video/translate';
+import { analyzeShortsForVideo, planShortCrop } from './video/shorts';
+import { renderShort } from './video/short-render';
+import { ffmpegBinary } from './video/ffmpeg-util';
+import { computeScheduler } from './ai/scheduler';
+import { listModelPacks, importModelPackFromPath, removeModelPack } from './ai/models';
+import { llmRuntime } from './ai/llm-runtime';
+import { generateAssistant } from './ai/assistant';
 import { getSettings, setSettings } from './store/settings';
 import { handleMediaProtocol, registerMediaScheme } from './media/protocol';
-import type { AudioLayer, ProjectFile, RenderOptions, ReportAttachment, ReportPayload, ReportSendResult, SubtitleCue } from '../shared/types';
-import { decodeSubtitleBytes, cuesToSubtitleText, type SubtitleFileFormat } from '../shared/subtitles';
+import type {
+  AssistantRequest,
+  AudioLayer,
+  CropRect,
+  ProjectFile,
+  RenderOptions,
+  ReportAttachment,
+  ReportPayload,
+  ReportSendResult,
+  ShortRenderRequest,
+  ShortsSettings,
+  SubtitleCue
+} from '../shared/types';
+import {
+  decodeSubtitleBytes,
+  cuesToSubtitleText,
+  sliceCuesForRange,
+  type SubtitleFileFormat
+} from '../shared/subtitles';
+import { planCrop } from '../shared/crop';
 import { isProjectFile, projectFileName, projectNameFromPath, sanitizeFileName } from '../shared/project';
 import { assetRoot } from './util/assets';
 import { buildReportEml, reportMediaType, REPORT_ATTACHMENT_MAX_BYTES, REPORT_EMAIL } from './report';
@@ -22,6 +51,10 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 let win: BrowserWindow | null = null;
 let rendererReady = false;
 let allowClose = false;
+/** Only one short may render at a time; the renderer drives the queue. */
+let shortRenderController: AbortController | null = null;
+let assistantController: AbortController | null = null;
+let llmStopped = false;
 
 // Keep caches/settings off synced folders (OneDrive can deny Chromium's cache moves).
 const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
@@ -95,6 +128,50 @@ if (!hasSingleInstanceLock) {
 }
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => {
+  shortRenderController?.abort();
+  assistantController?.abort();
+  if (llmStopped) return;
+  llmStopped = true;
+  void llmRuntime().stop().finally(() => llmRuntime().dispose());
+});
+computeScheduler.setLlmUnloader(() => llmRuntime().stop());
+
+function assertVideoPath(filePath: unknown): string {
+  if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('Choose a video first.');
+  if (!path.isAbsolute(filePath)) throw new Error('The video path must be absolute.');
+  const ext = path.extname(filePath).toLowerCase();
+  if (!/^\.(mp4|mov|mkv|webm|avi|m4v)$/.test(ext)) throw new Error('That file type cannot be rendered.');
+  if (!existsSync(filePath)) throw new Error('That video no longer exists. Choose it again.');
+  return filePath;
+}
+
+/** Extract one cropped frame as a data URL for the shorts crop preview. */
+function extractCropPreview(videoPath: string, start: number, crop: CropRect): Promise<string> {
+  const args = [
+    '-v', 'error',
+    '-ss', Math.max(0, start).toFixed(3),
+    '-i', videoPath,
+    '-frames:v', '1',
+    '-vf', `crop=${crop.w}:${crop.h}:${crop.x}:${crop.y},scale=270:480:flags=lanczos`,
+    '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'
+  ];
+  return new Promise((resolve, reject) => {
+    const proc = spawn(ffmpegBinary(), args);
+    const chunks: Buffer[] = [];
+    let stderr = '';
+    proc.stdout.on('data', chunk => chunks.push(chunk as Buffer));
+    proc.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    proc.on('error', reject);
+    proc.on('close', code => {
+      if (code === 0 && chunks.length) {
+        resolve(`data:image/jpeg;base64,${Buffer.concat(chunks).toString('base64')}`);
+      } else {
+        reject(new Error(stderr.slice(-400) || `ffmpeg exited with code ${code}`));
+      }
+    });
+  });
+}
 
 ipcMain.handle('dialog:openVideo', async () => {
   const res = await dialog.showOpenDialog(win!, {
@@ -348,12 +425,18 @@ ipcMain.handle('video:probe', (_e, filePath: string) => probeVideo(filePath));
 ipcMain.handle('media:probe', (_e, filePath: string) => probeMedia(filePath));
 ipcMain.handle('subtitle:read', async (_e, filePath: string) => decodeSubtitleBytes(await readFile(filePath)));
 ipcMain.handle('subtitle:generate', async (e, filePath: string) => {
-  const v = await probeVideo(filePath);
-  return generateSubtitles(v, message => e.sender.send('subtitle:progress', message));
+  const v = await probeVideo(assertVideoPath(filePath));
+  await computeScheduler.unloadLlm();
+  return computeScheduler.withHeavyTask('transcribe', () =>
+    generateSubtitles(v, message => e.sender.send('subtitle:progress', message))
+  );
 });
 ipcMain.handle('subtitle:translate', async (e, cues: SubtitleCue[], sourceLanguage: string, targetLanguage: string) => {
-  return translateCues(cues ?? [], sourceLanguage, targetLanguage, message =>
-    e.sender.send('subtitle:translateProgress', message)
+  await computeScheduler.unloadLlm();
+  return computeScheduler.withHeavyTask('translate', () =>
+    translateCues(cues ?? [], sourceLanguage, targetLanguage, message =>
+      e.sender.send('subtitle:translateProgress', message)
+    )
   );
 });
 ipcMain.handle('subtitle:export', async (_e, cues: SubtitleCue[], suggestedName: string) => {
@@ -372,33 +455,262 @@ ipcMain.handle('subtitle:export', async (_e, cues: SubtitleCue[], suggestedName:
   await writeFile(target, cuesToSubtitleText(cues ?? [], format), 'utf8');
   return target;
 });
-ipcMain.handle('thumbnail:generate', (_e, filePath: string, outputDir?: string) => {
+ipcMain.handle('thumbnail:generate', async (_e, filePath: string, outputDir?: string) => {
   const dir = outputDir || getSettings().outputDir;
-  return probeVideo(filePath).then(v => generateThumbnail(v, dir));
+  const video = await probeVideo(assertVideoPath(filePath));
+  return computeScheduler.withHeavyTask('thumbnail-generate', () => generateThumbnail(video, dir));
 });
 ipcMain.handle('thumbnail:setManual', async (_e, videoPath: string, imagePath: string, outputDir?: string) => {
   const dir = outputDir || getSettings().outputDir;
+  const sourceVideo = assertVideoPath(videoPath);
   await mkdir(dir, { recursive: true });
-  const base = path.basename(videoPath, path.extname(videoPath));
+  const base = path.basename(sourceVideo, path.extname(sourceVideo));
   const ext = path.extname(imagePath).toLowerCase() || '.png';
   const target = path.join(dir, `${base}_thumbnail_manual${ext}`);
   await copyFile(imagePath, target);
   return { path: target, source: 'manual' as const, confidence: 1, frameTime: 0 };
 });
+
+ipcMain.handle('thumbnail:candidates', async (e, videoPath: string, outputDir: string, count = 6) => {
+  const video = await probeVideo(assertVideoPath(videoPath));
+  return computeScheduler.withHeavyTask('thumbnail-candidates', () =>
+    generateThumbnailCandidates(video, outputDir || getSettings().outputDir, {
+      count,
+      onProgress: (stage, percent) => {
+        if (!e.sender.isDestroyed()) e.sender.send('thumbnail:candidatesProgress', stage, percent);
+      }
+    })
+  );
+});
+
+ipcMain.handle('thumbnail:compose', async (_e, payload: {
+  videoPath: string;
+  frameTime: number;
+  crop: CropRect | null;
+  overlay: { enabled: boolean; text: string; position: 'top' | 'center' | 'bottom'; fontSize: number };
+  outputDir?: string;
+}) => {
+  const video = await probeVideo(assertVideoPath(payload?.videoPath));
+  return computeScheduler.withHeavyTask('thumbnail-compose', () =>
+    composeThumbnail({
+      video,
+      frameTime: Math.max(0, Number(payload.frameTime) || 0),
+      crop: payload.crop ?? null,
+      overlay: {
+        enabled: Boolean(payload.overlay?.enabled),
+        text: String(payload.overlay?.text ?? ''),
+        position: payload.overlay?.position === 'top' || payload.overlay?.position === 'center'
+          ? payload.overlay.position
+          : 'bottom',
+        fontSize: Math.max(32, Math.min(140, Number(payload.overlay?.fontSize) || 72))
+      },
+      outputDir: payload.outputDir || getSettings().outputDir
+    })
+  );
+});
+
+ipcMain.handle('thumbnail:phrases', async (_e, snippets: string[], duration: number) => {
+  const packs = await listModelPacks();
+  const target = packs[0];
+  if (!target) return [];
+  try {
+    return await computeScheduler.withHeavyTask('thumbnail-phrases', () =>
+      generateThumbnailPhrases({
+        runtime: llmRuntime(),
+        modelId: target.id,
+        snippets: Array.isArray(snippets) ? snippets.slice(0, 12) : [],
+        duration: Math.max(0, Number(duration) || 0)
+      })
+    );
+  } catch {
+    // Phrases are optional: never block thumbnails on the LLM.
+    return [];
+  }
+});
+
+// ---------------------------------------------------------------- offline AI
+
+ipcMain.handle('models:list', () => listModelPacks());
+
+ipcMain.handle('models:import', async (e, mode: 'file' | 'folder' = 'file') => {
+  const res = await dialog.showOpenDialog(win!, {
+    title: mode === 'folder' ? 'Import a model pack folder' : 'Import a GGUF model',
+    properties: [mode === 'folder' ? 'openDirectory' : 'openFile'],
+    ...(mode === 'folder' ? {} : { filters: [{ name: 'GGUF model', extensions: ['gguf'] }] })
+  });
+  if (res.canceled || !res.filePaths[0]) return null;
+  return importModelPackFromPath(res.filePaths[0], {
+    onProgress: (stage, percent) => {
+      if (!e.sender.isDestroyed()) e.sender.send('models:importProgress', stage, percent);
+    }
+  });
+});
+
+ipcMain.handle('models:remove', async (_e, id: string) => {
+  const status = llmRuntime().status();
+  if (status.modelId === id && status.state !== 'stopped') await llmRuntime().stop();
+  return removeModelPack(id);
+});
+
+ipcMain.handle('llm:status', () => llmRuntime().status());
+
+ipcMain.handle('llm:start', async (_e, modelId: string) => {
+  const packs = await listModelPacks();
+  const target = packs.find(pack => pack.id === modelId) ?? packs[0];
+  if (!target) throw new Error('No model pack is installed. Import one first.');
+  await llmRuntime().start(target.id);
+  return llmRuntime().status();
+});
+
+ipcMain.handle('llm:stop', async () => {
+  await llmRuntime().stop();
+  return llmRuntime().status();
+});
+
+ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelId?: string) => {
+  if (assistantController) throw new Error('The assistant is already writing. Wait for it to finish.');
+  const packs = await listModelPacks();
+  const target = packs.find(pack => pack.id === modelId) ?? packs[0];
+  if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card.');
+
+  const cues = Array.isArray(request?.cues) ? request.cues : [];
+  const cueDuration = cues.reduce((max, cue) => Math.max(max, Number(cue?.end) || 0), 0);
+  let duration = cueDuration;
+  if (request?.videoPath) {
+    try {
+      const video = await probeVideo(assertVideoPath(request.videoPath));
+      duration = Math.max(duration, video.duration);
+    } catch {
+      // Captions alone are enough to describe the video.
+    }
+  }
+
+  const controller = new AbortController();
+  assistantController = controller;
+  try {
+    return await computeScheduler.withHeavyTask('assistant-generate', () =>
+      generateAssistant({
+        runtime: llmRuntime(),
+        modelId: target.id,
+        request,
+        cues,
+        duration: Math.max(1, duration),
+        signal: controller.signal,
+        onToken: token => {
+          if (!e.sender.isDestroyed()) e.sender.send('assistant:token', token);
+        },
+        onProgress: (stage, percent) => {
+          if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
+        }
+      })
+    );
+  } finally {
+    if (assistantController === controller) assistantController = null;
+  }
+});
+
+ipcMain.handle('assistant:cancel', () => {
+  if (!assistantController) return false;
+  assistantController.abort();
+  return true;
+});
+ipcMain.handle('shorts:analyze', async (e, videoPath: string, cues: SubtitleCue[], settings: ShortsSettings, keeps: Array<[number, number]>) => {
+  const video = await probeVideo(assertVideoPath(videoPath));
+  return computeScheduler.withHeavyTask('shorts-analyze', () =>
+    analyzeShortsForVideo(video, cues ?? [], settings, keeps ?? [], (stage, percent) => {
+      if (!e.sender.isDestroyed()) e.sender.send('shorts:progress', stage, percent);
+    })
+  );
+});
+
+ipcMain.handle('shorts:planCrop', async (_e, videoPath: string, start: number, end: number, settings: ShortsSettings) => {
+  const video = await probeVideo(assertVideoPath(videoPath));
+  return planShortCrop(video, Math.max(0, start), Math.min(end, video.duration), settings);
+});
+
+/** A small vertical JPEG of the planned crop, used by candidate cards. */
+ipcMain.handle('shorts:cropPreview', async (_e, videoPath: string, start: number, crop: CropRect | null, profile: ShortsSettings['outputProfile']) => {
+  const video = await probeVideo(assertVideoPath(videoPath));
+  const [targetW, targetH] = profile === '720x1280' ? [720, 1280] : [1080, 1920];
+  const requested = crop && Number(crop.w) > 1 && Number(crop.h) > 1
+    ? crop
+    : planCrop(video.width, video.height, targetW, targetH, 0.5, 0.42);
+  let w = Math.min(video.width, Math.max(2, Math.round(requested.w)));
+  let h = Math.min(video.height, Math.max(2, Math.round(requested.h)));
+  if (w % 2 !== 0) w -= 1;
+  if (h % 2 !== 0) h -= 1;
+  const x = Math.max(0, Math.min(Math.round(requested.x), video.width - w));
+  const y = Math.max(0, Math.min(Math.round(requested.y), video.height - h));
+  return extractCropPreview(video.path, Math.max(0, Math.min(start, Math.max(0, video.duration - 0.05))), { x, y, w, h });
+});
+
+ipcMain.handle('shorts:render', async (e, payload: ShortRenderRequest) => {
+  if (shortRenderController) throw new Error('A short is already rendering. Wait for it to finish.');
+  if (!payload?.candidate || !payload.videoPath) throw new Error('The short request is incomplete.');
+  const video = await probeVideo(assertVideoPath(payload.videoPath));
+  const settings = payload.settings;
+  const candidate = payload.candidate;
+  const controller = new AbortController();
+  shortRenderController = controller;
+  try {
+    await computeScheduler.unloadLlm();
+    return await computeScheduler.withHeavyTask('short-render', async () => {
+      const crop = candidate.crop ?? (await planShortCrop(video, candidate.start, candidate.end, settings)).crop;
+      const captions = settings.captions
+        ? sliceCuesForRange(payload.cues ?? [], candidate.start, candidate.end)
+        : [];
+      const stem = path.basename(video.name, path.extname(video.name));
+      const outputName = `${stem}_short_${String(payload.index || 1).padStart(2, '0')}.mp4`;
+      const outputDir = path.join(payload.outputDir || getSettings().outputDir, 'shorts');
+      return renderShort({
+        video,
+        start: candidate.start,
+        end: candidate.end,
+        crop,
+        outputDir,
+        outputName,
+        profile: settings.outputProfile,
+        captions,
+        captionStyle: settings.captionStyle,
+        quality: 'balanced',
+        fps: 'source',
+        audioBitrate: '192k',
+        onProgress: percent => {
+          if (!e.sender.isDestroyed()) {
+            e.sender.send('shorts:renderProgress', { id: candidate.id, percent });
+          }
+        },
+        signal: controller.signal
+      });
+    });
+  } finally {
+    if (shortRenderController === controller) shortRenderController = null;
+  }
+});
+
+ipcMain.handle('shorts:cancel', () => {
+  if (!shortRenderController) return false;
+  shortRenderController.abort();
+  return true;
+});
+
 ipcMain.handle('trim:detect', async (_e, filePath: string) => {
   const s = getSettings();
-  const v = await probeVideo(filePath);
+  const v = await probeVideo(assertVideoPath(filePath));
   return detectTrimRegions(v, s.minSilenceSeconds, s.silenceThresholdDb, s.paddingMs, s.repeatSensitivity);
 });
 ipcMain.handle('video:render', async (e, filePath: string, removeRegions: any[], layers: AudioLayer[], options: RenderOptions, subtitles?: SubtitleCue[]) => {
-  const v = await probeVideo(filePath);
-  return renderVideo(
-    v,
-    removeRegions,
-    layers ?? [],
-    options,
-    (p) => e.sender.send('render:progress', p),
-    subtitles ?? []
+  const v = await probeVideo(assertVideoPath(filePath));
+  await computeScheduler.unloadLlm();
+  return computeScheduler.withHeavyTask('render', () =>
+    renderVideo(
+      v,
+      removeRegions,
+      layers ?? [],
+      options,
+      (p) => e.sender.send('render:progress', p),
+      subtitles ?? []
+    )
   );
 });
 ipcMain.handle('shell:openPath', (_e, p: string) => shell.openPath(p));

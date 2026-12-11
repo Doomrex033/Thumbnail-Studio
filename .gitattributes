@@ -3,4 +3,6 @@
 # Large binaries tracked with Git LFS
 assets/whisper/*.bin filter=lfs diff=lfs merge=lfs -text
 assets/translation/m2m100_418M/onnx/*.onnx filter=lfs diff=lfs merge=lfs -text
+assets/llama/*.exe filter=lfs diff=lfs merge=lfs -text
+assets/llama/*.dll filter=lfs diff=lfs merge=lfs -text
 release/*.exe filter=lfs diff=lfs merge=lfs -text

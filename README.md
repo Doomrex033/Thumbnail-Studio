@@ -11,6 +11,9 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 - **Offline automatic subtitles** - transcribe the video's audio with the bundled Whisper model, or import an SRT/VTT file that auto-syncs to every cut
 - **Offline caption translation** - machine-translate the caption text into another language with the bundled local model; only the burned-in text changes and the video audio is never translated or replaced. Importing captions starts the preview so they play immediately
 - **Custom thumbnail** - pick your own image for the thumbnail, or let the app auto-select one
+- **AI thumbnails** — a face-aware 6-up candidate grid, short overlay phrases from the local model, and a composed 1280x720 JPEG with a safe-zone scrim
+- **Auto-Shorts** — scores self-contained moments, plans a static face-aware 9:16 crop and renders a sequential queue with burned-in captions
+- **Offline AI Assistant** — titles, hook, description, tags, hashtags and chapter titles from a local Qwen3 GGUF pack, with no cloud calls
 - **Watches the finished cut while rendering** — the edited preview (cuts, layers and captions) plays back during the export
 - **Auto-selects a thumbnail** from the video using local image scoring (no AI keys, no cloud calls)
 - **Auto-trims dead air and repeated/static footage**, with one-click review before export
@@ -31,7 +34,7 @@ The app has its own in-window **File** and **Help** menus, styled like a video e
 - **Open Video…** (`Ctrl+Shift+O`) starts a new edit from a video.
 - **Close Editor** (`Ctrl+W`) closes the app.
 
-A project file is UTF-8 JSON and stores the video path, render settings, detected and manual cuts, excluded sections, clip edges, marks, layers and clips, every caption track, the selected caption language and the thumbnail. Opening a project restores the session without re-running auto-detect. Translations are recalculated on demand and are not stored.
+A project file is UTF-8 JSON and stores the video path, render settings, detected and manual cuts, excluded sections, clip edges, marks, layers and clips, every caption track, the selected caption language, the thumbnail, the AI assistant output, the Auto-Shorts settings/candidates and the thumbnail candidate grid/overlay. Opening a project restores the session without re-running auto-detect. Translations are recalculated on demand and are not stored.
 
 The header shows the current project and an **Unsaved** / **Saved** badge. Closing the window, starting a new project, opening another project or opening another video while there are unsaved changes shows a **Save changes before closing?** dialog with **Save project**, **Don't save** and **Cancel**. Saving from that dialog writes all of the work above into the project file before the action continues.
 
@@ -85,6 +88,15 @@ npm run test:duplicate         # verifies pasted duplicate clips are detected
 npm run test:no-audio          # video without an audio track + an added audio layer
 npm run test:timeline          # keep/remove segment math plus layer-to-output and extension mapping
 npm run test:subtitles         # SRT/VTT parsing, cut-aware cue mapping and ASS/SRT output
+npm run test:scoring           # auto-shorts sentence scoring, keep windows and overlap suppression
+npm run test:short             # vertical 1080x1920 render: crop, captions, progress, cancel
+npm run test:short-analysis    # scored candidates + face/center crop planning
+npm run test:face              # YuNet face detection and face-aware crop planning
+npm run test:model-pack        # offline GGUF import: SHA-256, magic bytes, removal
+npm run test:llm-runtime       # local server lifecycle, streaming, cancel, idle unload (fake server)
+npm run test:assistant         # digest, chapters, strict validation and the one-repair retry
+npm run test:thumbnail         # face-aware candidate grid and 1280x720 overlay composition
+npm run test:project           # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
 npm run test:translation       # loads the bundled M2M100 model and translates real captions (offline)
 npm run test:render-quality    # renders every resolution/fps/audio/quality option and probes the real output
 npm run test:player-render     # preview player markup (marks, cut handles, clip edges, media layers, captions)
@@ -225,11 +237,46 @@ Black/blank frames and near-duplicates are rejected. The winner is rendered to a
 
 Use **Choose image…** under the thumbnail preview to replace the automatic pick with your own picture. Any common image type (PNG, JPEG, WebP, GIF, BMP, AVIF) can be chosen; it is copied next to the output as `<video>_thumbnail_manual.<ext>`. **Auto-select** goes back to the locally scored frame.
 
+### AI thumbnail grid
+
+**Find best frames** streams ~1 fps at 640x360, scores sharpness/contrast/brightness/colour, then sends only the top 40 frames through the bundled YuNet face detector. Face area, centring and edge clipping are blended with the base score, and a dHash filter keeps the grid visually diverse. The 6-up grid stores its previews under `thumb-candidates/` next to your output.
+
+Select a frame, type (or **Suggest phrases** from the local model) a short overlay, choose Top/Center/Bottom and a font size, then **Generate thumbnail**. The composed JPEG is exactly 1280x720 and under 2 MB, with a bottom scrim and text kept clear of the progress bar and duration badge. Noto Sans, Devanagari and Gujarati fonts are bundled for overlays.
+
+## Auto-Shorts
+
+The **Auto-Shorts** card finds self-contained moments from the caption transcript:
+
+1. Sentences are grouped into candidate windows constrained by the min/target/max duration.
+2. Each window is scored on hook strength, keyword density, speech rate, pause ratio, completeness, energy and scene stability, with overlap suppression so two picks do not cover the same moment.
+3. The best candidates become cards with a score, reasons, transcript text, face count and a planned static 9:16 crop (face-aware, centre fallback).
+4. Approve the cards you want, edit titles inline, preview the source range, then **Render queue**.
+
+Shorts render one at a time to `outputDir\shorts\` as `1080x1920` (or `720x1280`) H.264/AAC with optional burned-in captions (chunked 2–4 words by default). Cancel stops the current render, deletes its partial file and leaves the rest of the queue untouched. Crop is static per clip in this version; there is no moving-crop tracking.
+
+## Offline AI Assistant
+
+The assistant runs a bundled `llama-server.exe` on `127.0.0.1` with a random port and a per-launch token. The model is never bundled with the installer:
+
+1. Download a Qwen3 GGUF pack (the default is **Qwen3 1.7B Instruct Q4_K_M**) from the product website.
+2. Open **AI Assistant → Import .gguf…** (or **Import folder…** for a folder with `manifest.json` + `model.gguf`).
+3. The import streams a SHA-256 while copying, verifies size + the `GGUF` magic, and stores the pack under `%LOCALAPPDATA%\Thumbnail Studio\models\<id>`.
+
+The server starts on the first generation only, idles out after two minutes, and is killed with its process tree on quit. Generation streams a live preview, validates the model's one JSON response strictly, retries once with a repair prompt, and computes chapter timestamps in code from caption boundaries (the model only supplies chapter names). **Use** writes a title into the project name; copy buttons copy titles, hook, description, tags, hashtags and chapters.
+
+Nothing is uploaded and no API key is used. If no pack is installed, the rest of the app is unaffected; the panel just shows an import prompt.
+
+**Disk usage and removal:** a Qwen3 1.7B Q4_K_M pack is roughly 1.1 GB and the optional 4B pack is roughly 2.5 GB, stored only under `%LOCALAPPDATA%\Thumbnail Studio\models`. Use **Remove** next to a pack in the AI Assistant card to delete it; the installer itself stays model-free at under 1 GB. Packs can be re-imported later without reinstalling the app.
+
 ## Local files
 
 - Settings: `%LOCALAPPDATA%\Thumbnail Studio\config.json`
+- Model packs: `%LOCALAPPDATA%\Thumbnail Studio\models\<id>\model.gguf`
+- Model phrase cache: `%LOCALAPPDATA%\Thumbnail Studio\models\cache\thumbnail-phrases.json`
+- LLM server log (rotated at 2 MB; no prompt/transcript text unless `THUMBNAIL_STUDIO_DEBUG_LLM=1`): `%LOCALAPPDATA%\Thumbnail Studio\logs\llm.log`
 - Report drafts and attachments: `%LOCALAPPDATA%\Thumbnail Studio\reports`
 - Default output: your Windows `Videos` folder (changeable in the app)
+- Shorts: `outputDir\shorts\`
 - Project files: wherever you choose when saving, with the `.tstudio` extension
 - Export log: `edit-log.txt` is written next to the rendered video
 
@@ -241,4 +288,6 @@ Use **Choose image…** under the thumbnail preview to replace the automatic pic
 - Offline caption translation covers the languages in the bundled M2M100 model (about 40 common languages are offered in the app). Quality is machine translation, not a professional localization, so review important wording before publishing.
 - Builds for macOS/Linux cannot use automatic captions (they can still import SRT/VTT).
 - Static-shot detection is heuristic; review the highlighted sections before rendering.
-- Only 16:9 output in this version.
+- Auto-Shorts uses a static crop per clip and requires captions for its best ranking; without captions it falls back to fixed windows.
+- The AI assistant and thumbnail phrases need an imported Qwen3 GGUF pack. A 1.7B model is fast but can need a retry; a 4B pack gives better packaging on slower PCs. No model is bundled with the installer.
+- Only 16:9 output for the main edit in this version; shorts are vertical 9:16.
