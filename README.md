@@ -96,7 +96,7 @@ npm run test:model-pack        # offline GGUF import: SHA-256, magic bytes, remo
 npm run test:llm-runtime       # local server lifecycle, streaming, cancel, idle unload (fake server)
 npm run test:assistant         # digest, chapters, strict validation and the one-repair retry
 npm run test:thumbnail         # face-aware candidate grid and 1280x720 overlay composition
-npm run test:project           # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
+npm run test:persistence       # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
 npm run test:translation       # loads the bundled M2M100 model and translates real captions (offline)
 npm run test:render-quality    # renders every resolution/fps/audio/quality option and probes the real output
 npm run test:player-render     # preview player markup (marks, cut handles, clip edges, media layers, captions)
@@ -254,6 +254,12 @@ The **Auto-Shorts** card finds self-contained moments from the caption transcrip
 
 Shorts render one at a time to `outputDir\shorts\` as `1080x1920` (or `720x1280`) H.264/AAC with optional burned-in captions (chunked 2–4 words by default). Cancel stops the current render, deletes its partial file and leaves the rest of the queue untouched. Crop is static per clip in this version; there is no moving-crop tracking.
 
+### Checking the foundation in the app
+
+- **Phase 0 (word-timed captions):** generate captions on a video, open **Auto-Shorts**, keep **Captions → Burned in** and **Style → Chunked (2–4 words)**, then render a short. The words change on screen in sync with speech, and the file is a real vertical video. The headless equivalent is `npm run test:short` (DTW timestamps, the `-1` fallback, chunking, ASS layout and the vertical render).
+- **Phase 1 (scoring):** after **Analyze moments**, each card shows a percentage score, the reasons that earned it, and an editable title. The score comes from hook, keyword density, speech rate, pause ratio, completeness, energy and scene stability. `npm run test:scoring` covers the scoring and selection rules.
+- **Phase 2 (face-aware crop):** each card shows `N faces` when faces were found, and **Crop preview** renders the exact static crop that will be encoded. Switching **Crop** between **Face aware** and **Center** re-plans it. `npm run test:face` covers YuNet detection and the crop planner.
+
 ## Offline AI Assistant
 
 The assistant runs a bundled `llama-server.exe` on `127.0.0.1` with a random port and a per-launch token. The model is never bundled with the installer:
@@ -263,6 +269,8 @@ The assistant runs a bundled `llama-server.exe` on `127.0.0.1` with a random por
 3. The import streams a SHA-256 while copying, verifies size + the `GGUF` magic, and stores the pack under `%LOCALAPPDATA%\Thumbnail Studio\models\<id>`.
 
 The server starts on the first generation only, idles out after two minutes, and is killed with its process tree on quit. Generation streams a live preview, validates the model's one JSON response strictly, retries once with a repair prompt, and computes chapter timestamps in code from caption boundaries (the model only supplies chapter names). **Use** writes a title into the project name; copy buttons copy titles, hook, description, tags, hashtags and chapters.
+
+On a PC with less than 12 GB of RAM, choosing the 4B pack shows a warning and defaults to the smallest installed pack that fits; the larger pack can still be forced for that run.
 
 Nothing is uploaded and no API key is used. If no pack is installed, the rest of the app is unaffected; the panel just shows an import prompt.
 

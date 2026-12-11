@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { readFile, copyFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ import { analyzeShortsForVideo, planShortCrop } from './video/shorts';
 import { renderShort } from './video/short-render';
 import { ffmpegBinary } from './video/ffmpeg-util';
 import { computeScheduler } from './ai/scheduler';
-import { listModelPacks, importModelPackFromPath, removeModelPack } from './ai/models';
+import { listModelPacks, importModelPackFromPath, removeModelPack, chooseModelForMemory } from './ai/models';
 import { llmRuntime } from './ai/llm-runtime';
 import { generateAssistant } from './ai/assistant';
 import { getSettings, setSettings } from './store/settings';
@@ -25,6 +26,7 @@ import type {
   AssistantRequest,
   AudioLayer,
   CropRect,
+  ModelPackInfo,
   ProjectFile,
   RenderOptions,
   ReportAttachment,
@@ -144,6 +146,28 @@ function assertVideoPath(filePath: unknown): string {
   if (!/^\.(mp4|mov|mkv|webm|avi|m4v)$/.test(ext)) throw new Error('That file type cannot be rendered.');
   if (!existsSync(filePath)) throw new Error('That video no longer exists. Choose it again.');
   return filePath;
+}
+
+/**
+ * Warn before a 4B-class pack is loaded on a low-memory machine and default to
+ * the smallest installed pack that fits. The user can still override.
+ */
+function modelForThisPc(packs: ModelPackInfo[], requestedId?: string): ModelPackInfo | undefined {
+  const choice = chooseModelForMemory(packs, requestedId, os.totalmem());
+  if (!choice) return undefined;
+  if (!choice.downgradedFrom) return choice.pack;
+  const totalGb = Math.max(1, Math.round(os.totalmem() / (1024 ** 3)));
+  const useSmaller = dialog.showMessageBoxSync({
+    type: 'warning',
+    title: 'Not enough memory for this model',
+    message: `This PC has about ${totalGb} GB of RAM. ${choice.downgradedFrom.name} needs at least 12 GB.`,
+    detail: `Thumbnail Studio will use ${choice.pack.name} instead. You can still try the larger pack, but it may be slow or run out of memory.`,
+    buttons: ['Use the smaller model', 'Use the larger model anyway'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  }) === 0;
+  return useSmaller ? choice.pack : choice.downgradedFrom;
 }
 
 /** Extract one cropped frame as a data URL for the shorts crop preview. */
@@ -556,7 +580,7 @@ ipcMain.handle('llm:status', () => llmRuntime().status());
 
 ipcMain.handle('llm:start', async (_e, modelId: string) => {
   const packs = await listModelPacks();
-  const target = packs.find(pack => pack.id === modelId) ?? packs[0];
+  const target = modelForThisPc(packs, modelId);
   if (!target) throw new Error('No model pack is installed. Import one first.');
   await llmRuntime().start(target.id);
   return llmRuntime().status();
@@ -570,7 +594,7 @@ ipcMain.handle('llm:stop', async () => {
 ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelId?: string) => {
   if (assistantController) throw new Error('The assistant is already writing. Wait for it to finish.');
   const packs = await listModelPacks();
-  const target = packs.find(pack => pack.id === modelId) ?? packs[0];
+  const target = modelForThisPc(packs, modelId);
   if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card.');
 
   const cues = Array.isArray(request?.cues) ? request.cues : [];
@@ -625,7 +649,9 @@ ipcMain.handle('shorts:analyze', async (e, videoPath: string, cues: SubtitleCue[
 
 ipcMain.handle('shorts:planCrop', async (_e, videoPath: string, start: number, end: number, settings: ShortsSettings) => {
   const video = await probeVideo(assertVideoPath(videoPath));
-  return planShortCrop(video, Math.max(0, start), Math.min(end, video.duration), settings);
+  return computeScheduler.withHeavyTask('shorts-crop', () =>
+    planShortCrop(video, Math.max(0, start), Math.min(end, video.duration), settings)
+  );
 });
 
 /** A small vertical JPEG of the planned crop, used by candidate cards. */

@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import {
+  chooseModelForMemory,
   findModelPack,
   importModelPackFromPath,
   listModelPacks,
@@ -123,6 +124,24 @@ async function main(): Promise<void> {
 
     // Id sanitization is stable and safe.
     expect(sanitizeModelId('../../Qwen 3!') === 'qwen-3', 'Model ids should be sanitized.');
+
+    // Low-RAM machines downgrade a 4B-class pack to the smallest pack that fits.
+    const fakePacks = [
+      { id: 'qwen3-1.7b', name: 'Qwen3 1.7B', path: '', sizeBytes: 1_100_000_000, context: 8192, license: 'Apache-2.0', sha256: '', installedAt: '' },
+      { id: 'qwen3-4b', name: 'Qwen3 4B', path: '', sizeBytes: 2_500_000_000, context: 8192, license: 'Apache-2.0', sha256: '', installedAt: '' }
+    ];
+    const lowRam = chooseModelForMemory(fakePacks, 'qwen3-4b', 8 * 1024 ** 3);
+    expect(lowRam?.pack.id === 'qwen3-1.7b' && lowRam.downgradedFrom?.id === 'qwen3-4b',
+      'A 4B pack must downgrade to the smallest pack under 12 GB of RAM.');
+    const highRam = chooseModelForMemory(fakePacks, 'qwen3-4b', 32 * 1024 ** 3);
+    expect(highRam?.pack.id === 'qwen3-4b' && highRam.downgradedFrom === null,
+      'A 4B pack must load normally with enough RAM.');
+    const smallOnLowRam = chooseModelForMemory(fakePacks, 'qwen3-1.7b', 8 * 1024 ** 3);
+    expect(smallOnLowRam?.pack.id === 'qwen3-1.7b' && smallOnLowRam.downgradedFrom === null,
+      'A small pack must never be downgraded.');
+    const onlyLarge = chooseModelForMemory([fakePacks[1]], 'qwen3-4b', 8 * 1024 ** 3);
+    expect(onlyLarge?.pack.id === 'qwen3-4b' && onlyLarge.downgradedFrom === null,
+      'With no smaller pack installed, the requested pack must still be returned.');
 
     console.log('MODEL PACK TEST PASSED');
   } finally {

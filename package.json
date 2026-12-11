@@ -29,7 +29,7 @@
     "test:assistant": "tsx scripts/assistant-test.ts",
     "test:thumbnail": "tsx scripts/thumbnail-test.ts",
     "test:llm-runtime": "tsx scripts/llm-runtime-test.ts",
-    "test:project": "tsx scripts/project-persistence-test.ts",
+    "test:persistence": "tsx scripts/project-persistence-test.ts",
     "test:translation": "tsx scripts/translation-test.ts",
     "test:render-quality": "tsx scripts/render-quality-test.ts",
     "test:player-render": "tsx scripts/player-render-test.tsx",
