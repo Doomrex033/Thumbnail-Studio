@@ -21,6 +21,10 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 
 Everything runs offline. Originals are never modified.
 
+## Download
+
+Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free; import a GGUF pack separately for the AI Assistant.
+
 ## Projects, File menu and Help menu
 
 The app has its own in-window **File** and **Help** menus, styled like a video editor.
