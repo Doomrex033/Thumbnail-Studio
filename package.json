@@ -27,6 +27,7 @@
     "test:short-analysis": "tsx scripts/shorts-analysis-test.ts",
     "test:model-pack": "tsx scripts/model-pack-test.ts",
     "test:assistant": "tsx scripts/assistant-test.ts",
+    "test:ai-panel": "tsx scripts/ai-package-test.ts",
     "test:thumbnail": "tsx scripts/thumbnail-test.ts",
     "test:llm-runtime": "tsx scripts/llm-runtime-test.ts",
     "test:persistence": "tsx scripts/project-persistence-test.ts",

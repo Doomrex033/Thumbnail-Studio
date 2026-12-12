@@ -47,6 +47,7 @@ import { PreviewPlayer, type PreviewPlayerHandle } from './components/PreviewPla
 import { ShortsPanel } from './components/ShortsPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { ThumbnailAiPanel } from './components/ThumbnailAiPanel';
+import { AIPanel } from './components/AIPanel';
 import { Icon, type IconName } from './components/Icons';
 import { Modal } from './components/Modal';
 
@@ -874,6 +875,24 @@ export function App() {
     setThumbUrl(await window.studio.readDataUrl(result.path));
   }
 
+  function applyAutoCaptionTrack(cues: SubtitleCue[]) {
+    const track: SubtitleTrack = {
+      id: nextSubtitleTrackId(),
+      name: 'Auto-generated English',
+      language: 'en',
+      cues,
+      timing: 'source',
+      origin: 'auto'
+    };
+    // Regenerating replaces the previous auto track but keeps imported
+    // language tracks so they can still be selected.
+    setSubtitleTracks(prev => [...prev.filter(existing => existing.origin !== 'auto'), track]);
+    setActiveSubtitleTrackId(track.id);
+    setCaptionTargetLanguage('original');
+    setCaptionTranslations({});
+    setSubtitleStatus('');
+  }
+
   async function generateCaptions() {
     if (!video || subtitleBusy) return;
     const job = captionJobRef.current + 1;
@@ -883,21 +902,7 @@ export function App() {
     try {
       const cues = await window.studio.generateSubtitles(video.path);
       if (captionJobRef.current !== job) return;
-      const track: SubtitleTrack = {
-        id: nextSubtitleTrackId(),
-        name: 'Auto-generated English',
-        language: 'en',
-        cues,
-        timing: 'source',
-        origin: 'auto'
-      };
-      // Regenerating replaces the previous auto track but keeps imported
-      // language tracks so they can still be selected.
-      setSubtitleTracks(prev => [...prev.filter(existing => existing.origin !== 'auto'), track]);
-      setActiveSubtitleTrackId(track.id);
-      setCaptionTargetLanguage('original');
-      setCaptionTranslations({});
-      setSubtitleStatus('');
+      applyAutoCaptionTrack(cues);
       setLog(
         `Generated ${cues.length} caption${cues.length === 1 ? '' : 's'} with the offline speech engine. ` +
         'They follow every cut automatically. Choose a caption language to translate them on this PC.'
@@ -1834,6 +1839,31 @@ export function App() {
           </main>
 
           <aside className="inspector">
+            <AIPanel
+              video={video}
+              cues={subtitleTiming === 'source' ? displayCues : []}
+              keeps={keeps}
+              outputDir={renderOpts.outputDir || settings?.outputDir || ''}
+              shorts={shorts}
+              onShorts={setShorts}
+              assistant={assistant}
+              onAssistant={setAssistant}
+              thumbnailCandidates={thumbnailCandidates}
+              onThumbnailCandidates={setThumbnailCandidates}
+              thumbnailOverlay={thumbnailOverlay}
+              onThumbnailOverlay={setThumbnailOverlay}
+              onThumbnail={result => { void applyComposedThumbnail(result); }}
+              onCaptions={applyAutoCaptionTrack}
+              onUseTitle={title => {
+                setProjectName(title);
+                showToast('Project name updated');
+              }}
+              onNotify={message => {
+                setLog(message);
+                showToast(message);
+              }}
+            />
+
             <section className="panel inspector-card">
               <div className="panel-head compact">
                 <div>
@@ -2256,12 +2286,13 @@ export function App() {
           <li><Icon name="check" size={14} /> Offline speech recognition and 20+ language caption translation</li>
           <li><Icon name="check" size={14} /> Multi-layer timeline with images, video and audio</li>
           <li><Icon name="check" size={14} /> Face-aware AI thumbnails and vertical Auto-Shorts</li>
+          <li><Icon name="check" size={14} /> One-click AI Panel for a short, thumbnail, title, description and tags</li>
           <li><Icon name="check" size={14} /> Offline AI assistant for titles, descriptions and chapters</li>
           <li><Icon name="check" size={14} /> Thumbnail selection, subtitle export and up to 4K rendering</li>
         </ul>
         <p className="modal-hint">
           AI features run locally. Model packs are optional and never uploaded. Download a pack, import it
-          in the AI Assistant card, and remove it any time to free disk space.
+          in the AI Panel or AI Assistant card, and remove it any time to free disk space.
         </p>
         <div className="about-meta">
           <div><span>Designed &amp; built by</span><strong>{DEVELOPER_NAME}</strong></div>

@@ -497,6 +497,7 @@ ipcMain.handle('thumbnail:setManual', async (_e, videoPath: string, imagePath: s
 
 ipcMain.handle('thumbnail:candidates', async (e, videoPath: string, outputDir: string, count = 6) => {
   const video = await probeVideo(assertVideoPath(videoPath));
+  await computeScheduler.unloadLlm();
   return computeScheduler.withHeavyTask('thumbnail-candidates', () =>
     generateThumbnailCandidates(video, outputDir || getSettings().outputDir, {
       count,
@@ -515,6 +516,7 @@ ipcMain.handle('thumbnail:compose', async (_e, payload: {
   outputDir?: string;
 }) => {
   const video = await probeVideo(assertVideoPath(payload?.videoPath));
+  await computeScheduler.unloadLlm();
   return computeScheduler.withHeavyTask('thumbnail-compose', () =>
     composeThumbnail({
       video,

@@ -12,6 +12,7 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 - **Offline caption translation** - machine-translate the caption text into another language with the bundled local model; only the burned-in text changes and the video audio is never translated or replaced. Importing captions starts the preview so they play immediately
 - **Custom thumbnail** - pick your own image for the thumbnail, or let the app auto-select one
 - **AI thumbnails** — a face-aware 6-up candidate grid, short overlay phrases from the local model, and a composed 1280x720 JPEG with a safe-zone scrim
+- **One-click AI Panel** — a free local Qwen3 pack writes the title, description and tags while the panel analyses and renders a vertical short and a finished 1280x720 thumbnail in a single run
 - **Auto-Shorts** — scores self-contained moments, plans a static face-aware 9:16 crop and renders a sequential queue with burned-in captions
 - **Offline AI Assistant** — titles, hook, description, tags, hashtags and chapter titles from a local Qwen3 GGUF pack, with no cloud calls
 - **Watches the finished cut while rendering** — the edited preview (cuts, layers and captions) plays back during the export
@@ -23,7 +24,7 @@ Everything runs offline. Originals are never modified.
 
 ## Download
 
-Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free; import a GGUF pack separately for the AI Assistant.
+Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free; import the free Qwen3 GGUF pack once to use the AI Panel and AI Assistant (shorts and thumbnails work without it).
 
 ## Projects, File menu and Help menu
 
@@ -99,6 +100,7 @@ npm run test:face              # YuNet face detection and face-aware crop planni
 npm run test:model-pack        # offline GGUF import: SHA-256, magic bytes, removal
 npm run test:llm-runtime       # local server lifecycle, streaming, cancel, idle unload (fake server)
 npm run test:assistant         # digest, chapters, strict validation and the one-repair retry
+npm run test:ai-panel          # one-click card helpers: overlay text, candidate prep, render selection
 npm run test:thumbnail         # face-aware candidate grid and 1280x720 overlay composition
 npm run test:persistence       # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
 npm run test:translation       # loads the bundled M2M100 model and translates real captions (offline)
@@ -246,6 +248,19 @@ Use **Choose image…** under the thumbnail preview to replace the automatic pic
 **Find best frames** streams ~1 fps at 640x360, scores sharpness/contrast/brightness/colour, then sends only the top 40 frames through the bundled YuNet face detector. Face area, centring and edge clipping are blended with the base score, and a dHash filter keeps the grid visually diverse. The 6-up grid stores its previews under `thumb-candidates/` next to your output.
 
 Select a frame, type (or **Suggest phrases** from the local model) a short overlay, choose Top/Center/Bottom and a font size, then **Generate thumbnail**. The composed JPEG is exactly 1280x720 and under 2 MB, with a bottom scrim and text kept clear of the progress bar and duration badge. Noto Sans, Devanagari and Gujarati fonts are bundled for overlays.
+
+## One-click AI Panel
+
+The **AI Panel** at the top of the inspector turns a raw video into a publishable package with one button:
+
+1. If the project has no captions, it runs the same bundled offline Whisper model used by the Captions card.
+2. It scores the transcript with the Auto-Shorts engine, plans a face-aware vertical crop and approves the top candidates.
+3. The free local Qwen3 pack writes five titles, a hook, a description, tags and chapter titles.
+4. It finds the best thumbnail frames, composes a 1280x720 JPEG using the AI title as the overlay, and renders the first 1–8 approved shorts to `outputDir\shorts\`.
+
+Every step reuses the existing local engines. Captions and shorts analysis finish before the model is loaded, and the model is unloaded before the ffmpeg-heavy thumbnail and render steps. The card shows live progress, can be cancelled between or inside the render queue, and leaves finished files in place. Without an imported model the panel still produces shorts and a thumbnail and clearly says that the text packaging was skipped.
+
+The **Shorts**, **Thumbnail** and **AI Assistant** cards below remain available for editing individual results, regenerating just one piece, or using the advanced crop/overlay controls.
 
 ## Auto-Shorts
 
