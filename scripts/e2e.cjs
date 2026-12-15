@@ -37,16 +37,33 @@ app.whenReady().then(async () => {
     const settings = await call('window.studio.getSettings()');
     console.log('settings:', JSON.stringify(settings));
 
-    // Verify the optional key round-trips and is not plaintext on disk.
-    const secret = 'e2e-secret-key';
-    const keySettings = await call(`window.studio.setSettings({ googleApiKey: ${JSON.stringify(secret)} })`);
-    if (keySettings.googleApiKey !== secret) throw new Error('API key did not round-trip.');
-    if (safeStorage.isEncryptionAvailable()) {
-      const raw = fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8');
-      if (raw.includes(secret)) throw new Error('API key was written in plain text.');
+    // API keys are write-only from the renderer: only "saved" flags return.
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure storage is required for the API key test.');
+    const googleSecret = 'e2e-google-secret';
+    const customSecret = 'e2e-custom-secret';
+    const keySettings = await call(`window.studio.setSettings({
+      googleApiKey: ${JSON.stringify(googleSecret)},
+      customApiKey: ${JSON.stringify(customSecret)},
+      customApiEndpoint: "https://api.example.com/v1/chat/completions",
+      customApiModel: "e2e-model"
+    })`);
+    if ('googleApiKey' in keySettings || 'customApiKey' in keySettings) {
+      throw new Error('A raw API key was returned to the renderer.');
     }
-    const cleared = await call('window.studio.setSettings({ googleApiKey: "" })');
-    if (cleared.googleApiKey !== '') throw new Error('API key did not clear.');
+    if (!keySettings.hasGoogleApiKey || !keySettings.hasCustomApiKey) {
+      throw new Error('Saved API keys were not reported as saved.');
+    }
+    if (keySettings.customApiModel !== 'e2e-model') throw new Error('Custom provider config did not save.');
+    const raw = fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8');
+    if (raw.includes(googleSecret) || raw.includes(customSecret)) {
+      throw new Error('An API key was written in plain text.');
+    }
+    const cleared = await call(`window.studio.setSettings({
+      googleApiKey: "", customApiKey: "", aiEnabled: false, aiProvider: "google",
+      customApiName: "Other API", customApiEndpoint: "https://api.openai.com/v1/chat/completions",
+      customApiModel: "gpt-4o-mini", customApiAuthHeader: "bearer"
+    })`);
+    if (cleared.hasGoogleApiKey || cleared.hasCustomApiKey) throw new Error('API keys did not clear.');
 
     const info = await call(`window.studio.probe(${JSON.stringify(sample)})`);
     console.log('probe:', info.width + 'x' + info.height, info.duration + 's');

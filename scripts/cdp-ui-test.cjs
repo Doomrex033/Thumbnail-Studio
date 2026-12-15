@@ -430,14 +430,20 @@ async function main() {
       toggle: !!toggle,
       toggleOff: !!toggle && !toggle.checked,
       provider: provider?.value || '',
+      providerOptions: provider ? [...provider.options].map(o => o.value) : [],
       key: !!key,
+      keyType: key?.type || '',
+      keyValue: key?.value || '',
+      showButton: panel ? [...panel.querySelectorAll('button')]
+        .some(b => b.textContent.trim() === 'Show') : false,
       generateDisabled: generate ? generate.disabled : true
     };
   })()`);
   console.log('AI PANEL UI', JSON.stringify(aiUi));
   if (!aiUi.panel || !aiUi.toggle || !aiUi.toggleOff || aiUi.provider !== 'google' ||
-      !aiUi.key || !aiUi.generateDisabled) {
-    console.error('UI DRIVE FAILED: AI panel toggle/provider/key controls are missing.');
+      !aiUi.providerOptions.includes('custom') || !aiUi.key || aiUi.keyType !== 'password' ||
+      aiUi.keyValue !== '' || aiUi.showButton || !aiUi.generateDisabled) {
+    console.error('UI DRIVE FAILED: AI panel toggle/provider/key controls are missing or the key is visible.');
     process.exit(1);
   }
 

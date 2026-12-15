@@ -3,6 +3,7 @@ import type {
   AppSettings,
   AssistantResult,
   ModelPackInfo,
+  SettingsPatch,
   ShortsState,
   SubtitleCue,
   ThumbnailCandidate,
@@ -103,20 +104,32 @@ export function AIPanel({
   const [rendered, setRendered] = useState(0);
   const [copied, setCopied] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [showApiKey, setShowApiKey] = useState(false);
+  const [customNameDraft, setCustomNameDraft] = useState(settings?.customApiName ?? 'Other API');
+  const [customEndpointDraft, setCustomEndpointDraft] = useState(settings?.customApiEndpoint ?? '');
+  const [customModelDraft, setCustomModelDraft] = useState(settings?.customApiModel ?? '');
+  const [customAuthDraft, setCustomAuthDraft] = useState(settings?.customApiAuthHeader ?? 'bearer');
 
   const phaseRef = useRef<Phase>('idle');
   const videoRef = useRef(video);
   const renderRef = useRef({ index: 0, count: 1 });
   const cancelledRef = useRef(false);
 
-  useEffect(() => { videoRef.current = video; }, [video]);
-  useEffect(() => { setApiKeyDraft(settings?.googleApiKey ?? ''); }, [settings?.googleApiKey]);
-
   const aiEnabled = settings?.aiEnabled ?? false;
   const aiProvider = settings?.aiProvider ?? 'google';
-  const googleApiKey = settings?.googleApiKey ?? '';
-  const hasGoogleKey = googleApiKey.trim().length > 0;
+  const hasGoogleKey = settings?.hasGoogleApiKey ?? false;
+  const hasCustomKey = settings?.hasCustomApiKey ?? false;
+  const customReady = hasCustomKey && Boolean(customEndpointDraft.trim()) && Boolean(customModelDraft.trim());
+  const cloudReady = aiProvider === 'google' ? hasGoogleKey : aiProvider === 'custom' ? customReady : true;
+
+  useEffect(() => { videoRef.current = video; }, [video]);
+  useEffect(() => {
+    // Keys are never returned by the app, so the field always starts empty.
+    setApiKeyDraft('');
+    setCustomNameDraft(settings?.customApiName ?? 'Other API');
+    setCustomEndpointDraft(settings?.customApiEndpoint ?? '');
+    setCustomModelDraft(settings?.customApiModel ?? '');
+    setCustomAuthDraft(settings?.customApiAuthHeader ?? 'bearer');
+  }, [aiProvider]);
 
   async function refreshPacks() {
     const list = await window.studio.listModelPacks();
@@ -158,9 +171,54 @@ export function AIPanel({
     };
   }, []);
 
-  async function saveSettings(patch: Partial<AppSettings>) {
+  async function saveSettings(patch: SettingsPatch): Promise<AppSettings> {
     const next = await window.studio.setSettings(patch);
     onSettings(next);
+    return next;
+  }
+
+  function applyCustomSettings(next: AppSettings) {
+    setCustomNameDraft(next.customApiName || 'Other API');
+    setCustomEndpointDraft(next.customApiEndpoint || '');
+    setCustomModelDraft(next.customApiModel || '');
+    setCustomAuthDraft(next.customApiAuthHeader || 'bearer');
+  }
+
+  async function saveGoogleKey() {
+    const key = apiKeyDraft.trim();
+    if (!key) return;
+    setError('');
+    try {
+      await saveSettings({ googleApiKey: key });
+      setApiKeyDraft('');
+      onNotify('Google API key saved and hidden on this PC.');
+    } catch (cause: any) {
+      setError(cause?.message || String(cause));
+    }
+  }
+
+  async function saveCustomProvider() {
+    const key = apiKeyDraft.trim();
+    const name = customNameDraft.trim() || 'Other API';
+    const endpoint = customEndpointDraft.trim();
+    const model = customModelDraft.trim();
+    if (!key && !hasCustomKey && !endpoint && !model) return;
+    setError('');
+    try {
+      const patch: SettingsPatch = {
+        customApiName: name,
+        customApiEndpoint: endpoint,
+        customApiModel: model,
+        customApiAuthHeader: customAuthDraft
+      };
+      if (key) patch.customApiKey = key;
+      const next = await saveSettings(patch);
+      setApiKeyDraft('');
+      applyCustomSettings(next);
+      onNotify(key ? 'API key saved and hidden on this PC.' : 'Provider settings saved.');
+    } catch (cause: any) {
+      setError(cause?.message || String(cause));
+    }
   }
 
   async function importModel() {
@@ -212,8 +270,10 @@ export function AIPanel({
       setError('Choose an output folder in the Export card first.');
       return;
     }
-    if (aiProvider === 'google' && !hasGoogleKey) {
-      setError('Add your Google AI API key, then try again.');
+    if (!cloudReady) {
+      setError(aiProvider === 'custom'
+        ? 'Add your provider endpoint, model and API key, then try again.'
+        : 'Add your Google AI API key, then try again.');
       return;
     }
     const initialVideoPath = video.path;
@@ -260,10 +320,14 @@ export function AIPanel({
       workingShorts = shortsStateFromAnalysis(analysis, shorts.settings);
       onShorts(workingShorts);
 
-      const canUseMetadata = aiProvider === 'google' ? hasGoogleKey : Boolean(selectedModel);
+      const canUseMetadata = aiProvider === 'local' ? Boolean(selectedModel) : cloudReady;
       if (canUseMetadata && workingCues.length) {
         phaseRef.current = 'metadata';
-        setStage(aiProvider === 'google' ? 'Writing title, description and tags with Google AI…' : 'Writing the title, description and tags…');
+        setStage(aiProvider === 'google'
+          ? 'Writing title, description and tags with Google AI…'
+          : aiProvider === 'custom'
+            ? `Writing title, description and tags with ${customNameDraft.trim() || 'your API provider'}…`
+            : 'Writing the title, description and tags…');
         setPercent(37);
         try {
           const meta = await window.studio.generateAssistant(
@@ -367,7 +431,7 @@ export function AIPanel({
         if (captionsSkipped) notes.push('no captions');
         if (thumbnailFailed) notes.push('thumbnail unavailable');
         if (metadataFailed) notes.push('packaging failed');
-        else if (metadataSkipped) notes.push(aiProvider === 'google' ? 'no API key' : 'no local model');
+        else if (metadataSkipped) notes.push(aiProvider === 'local' ? 'no local model' : 'no API key');
         setPercent(100);
         setStage(
           `Done — ${shortsRendered} short${shortsRendered === 1 ? '' : 's'}` +
@@ -406,7 +470,12 @@ export function AIPanel({
   const noModel = packs.length === 0;
   const title = assistant?.titles?.[0] ?? '';
   const shortReady = shorts.candidates.filter(candidate => candidate.status === 'done').length;
-  const canGenerate = aiEnabled && Boolean(outputDir) && (aiProvider === 'google' ? hasGoogleKey : true);
+  const canGenerate = aiEnabled && Boolean(outputDir) && cloudReady;
+  const customConfigDirty =
+    customNameDraft.trim() !== (settings?.customApiName || 'Other API') ||
+    customEndpointDraft.trim() !== (settings?.customApiEndpoint ?? '') ||
+    customModelDraft.trim() !== (settings?.customApiModel ?? '') ||
+    customAuthDraft !== (settings?.customApiAuthHeader ?? 'bearer');
 
   return (
     <section className="panel inspector-card ai-panel">
@@ -436,10 +505,11 @@ export function AIPanel({
           <span>AI provider</span>
           <select
             value={aiProvider}
-            onChange={event => { void saveSettings({ aiProvider: event.target.value as 'local' | 'google' }); }}
+            onChange={event => { void saveSettings({ aiProvider: event.target.value as 'google' | 'custom' | 'local' }); }}
             disabled={busy}
           >
             <option value="google">Google AI (free tier key)</option>
+            <option value="custom">Other provider (OpenAI-compatible)</option>
             <option value="local">Local model (offline)</option>
           </select>
         </label>
@@ -451,36 +521,105 @@ export function AIPanel({
             <span>Google AI API key</span>
             <div className="ai-key-row">
               <input
-                type={showApiKey ? 'text' : 'password'}
+                type="password"
                 value={apiKeyDraft}
                 onChange={event => setApiKeyDraft(event.target.value)}
-                placeholder="Paste your free Gemini API key"
-                disabled={busy || !aiEnabled}
+                placeholder={hasGoogleKey ? 'Saved. Paste a new key to replace it' : 'Paste your free Gemini API key'}
+                disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
               />
-              <button className="btn tiny" type="button" onClick={() => setShowApiKey(value => !value)} disabled={busy}>
-                {showApiKey ? 'Hide' : 'Show'}
-              </button>
               <button
                 className="btn tiny primary"
                 type="button"
-                disabled={busy || !aiEnabled || apiKeyDraft === googleApiKey}
-                onClick={() => {
-                  void saveSettings({ googleApiKey: apiKeyDraft.trim() })
-                    .then(() => onNotify('API key saved locally.'));
-                }}
+                disabled={busy || !apiKeyDraft.trim()}
+                onClick={() => { void saveGoogleKey(); }}
               >
                 Save
               </button>
+              {hasGoogleKey && (
+                <button
+                  className="btn tiny ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => { void saveSettings({ googleApiKey: '' }); }}
+                >
+                  Remove
+                </button>
+              )}
             </div>
           </label>
+          {hasGoogleKey && <div className="ai-key-status"><Icon name="shield" size={13} /> Saved key is hidden. It is never shown again in the app.</div>}
           <div className="log card-hint">
             <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
               Get a free API key from Google AI Studio
             </a>
-            . The key is saved on this PC (encrypted when Windows supports it). With AI on, only the
-            transcript digest is sent to Google; video files are never uploaded.
+            . The key is encrypted on this PC. With AI on, only the transcript digest is sent to Google;
+            video files are never uploaded. Saving a key does not turn AI on.
+          </div>
+        </div>
+      )}
+
+      {aiProvider === 'custom' && (
+        <div className="ai-key-block">
+          <div className="ai-key-meta">
+            <label>
+              <span>Provider name</span>
+              <input value={customNameDraft} onChange={event => setCustomNameDraft(event.target.value)} placeholder="Other API" disabled={busy} maxLength={80} />
+            </label>
+            <label>
+              <span>Auth header</span>
+              <select value={customAuthDraft} onChange={event => setCustomAuthDraft(event.target.value as 'bearer' | 'x-api-key')} disabled={busy}>
+                <option value="bearer">Authorization: Bearer</option>
+                <option value="x-api-key">x-api-key</option>
+              </select>
+            </label>
+            <label className="ai-key-wide">
+              <span>Chat endpoint</span>
+              <input value={customEndpointDraft} onChange={event => setCustomEndpointDraft(event.target.value)} placeholder="https://api.provider.com/v1/chat/completions" disabled={busy} maxLength={500} spellCheck={false} />
+            </label>
+            <label className="ai-key-wide">
+              <span>Model</span>
+              <input value={customModelDraft} onChange={event => setCustomModelDraft(event.target.value)} placeholder="model-name" disabled={busy} maxLength={140} spellCheck={false} />
+            </label>
+          </div>
+          <label>
+            <span>API key for this provider</span>
+            <div className="ai-key-row">
+              <input
+                type="password"
+                value={apiKeyDraft}
+                onChange={event => setApiKeyDraft(event.target.value)}
+                placeholder={hasCustomKey ? 'Saved. Paste a new key to replace it' : 'Paste the API key'}
+                disabled={busy}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                className="btn tiny primary"
+                type="button"
+                disabled={busy || (!apiKeyDraft.trim() && !customConfigDirty)}
+                onClick={() => { void saveCustomProvider(); }}
+              >
+                Save
+              </button>
+              {hasCustomKey && (
+                <button
+                  className="btn tiny ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => { void saveSettings({ customApiKey: '' }); }}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </label>
+          {hasCustomKey && <div className="ai-key-status"><Icon name="shield" size={13} /> Saved key is hidden. It is never shown again in the app.</div>}
+          <div className="log card-hint">
+            Works with OpenAI-compatible chat-completions APIs. You can paste a full endpoint or just the
+            base URL; <code>/v1/chat/completions</code> is added when needed. Only the transcript digest is
+            sent, and the key is stored encrypted on this PC.
           </div>
         </div>
       )}

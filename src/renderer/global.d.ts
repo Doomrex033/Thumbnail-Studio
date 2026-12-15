@@ -14,6 +14,7 @@ import type {
   ReportPayload,
   ReportSendResult,
   SavedProject,
+  SettingsPatch,
   ShortRenderRequest,
   ShortsAnalysis,
   ShortsSettings,
@@ -46,7 +47,7 @@ declare global {
       getReportAttachment: (filePath: string) => Promise<ReportAttachment>;
       sendReport: (payload: ReportPayload) => Promise<ReportSendResult>;
       getSettings: () => Promise<AppSettings>;
-      setSettings: (next: Partial<AppSettings>) => Promise<AppSettings>;
+      setSettings: (next: SettingsPatch) => Promise<AppSettings>;
       probe: (filePath: string) => Promise<VideoInfo>;
       probeMedia: (filePath: string) => Promise<MediaInfo>;
       generateThumbnail: (filePath: string, outputDir?: string) => Promise<ThumbnailResult>;

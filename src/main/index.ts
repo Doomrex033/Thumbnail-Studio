@@ -21,8 +21,9 @@ import { listModelPacks, importModelPackFromPath, removeModelPack, chooseModelFo
 import { llmRuntime } from './ai/llm-runtime';
 import { buildAssistantPrompts, generateAssistant } from './ai/assistant';
 import { generateAssistantWithGoogle, GOOGLE_MODEL } from './ai/google';
+import { generateAssistantWithCustom } from './ai/custom';
 import { mergeChapterTitles } from '../shared/chapters';
-import { getSettings, setSettings } from './store/settings';
+import { getApiSecrets, getSettings, setSettings } from './store/settings';
 import { handleMediaProtocol, registerMediaScheme } from './media/protocol';
 import type {
   AssistantRequest,
@@ -34,6 +35,7 @@ import type {
   ReportAttachment,
   ReportPayload,
   ReportSendResult,
+  SettingsPatch,
   ShortRenderRequest,
   ShortsSettings,
   SubtitleCue
@@ -248,7 +250,7 @@ ipcMain.handle('dialog:openSubtitle', async () => {
 });
 
 ipcMain.handle('settings:get', () => getSettings());
-ipcMain.handle('settings:set', (_e, next) => setSettings(next));
+ipcMain.handle('settings:set', (_e, next: SettingsPatch) => setSettings(next));
 
 /**
  * When the app is started from a script (tests) Electron cannot find the
@@ -600,9 +602,24 @@ ipcMain.handle('llm:stop', async () => {
 ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelId?: string) => {
   if (assistantController) throw new Error('The assistant is already writing. Wait for it to finish.');
   const settings = getSettings();
+  const secrets = getApiSecrets();
+  const redact = (message: string) => {
+    let result = message;
+    for (const secret of [secrets.googleApiKey, secrets.customApiKey]) {
+      if (secret) result = result.split(secret).join('[hidden]');
+    }
+    return result;
+  };
+
   if (!settings.aiEnabled) throw new Error('AI is turned off. Turn AI on in the AI Panel to generate packaging.');
-  if (settings.aiProvider === 'google' && !String(settings.googleApiKey || '').trim()) {
+  if (settings.aiProvider === 'google' && !secrets.googleApiKey) {
     throw new Error('Add your Google AI API key in the AI Panel first.');
+  }
+  if (settings.aiProvider === 'custom') {
+    if (!secrets.customApiKey) throw new Error('Add an API key for this provider in the AI Panel first.');
+    if (!settings.customApiEndpoint.trim() || !settings.customApiModel.trim()) {
+      throw new Error('Add the API endpoint and model name for this provider in the AI Panel first.');
+    }
   }
 
   const cues = Array.isArray(request?.cues) ? request.cues : [];
@@ -621,17 +638,19 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
   assistantController = controller;
   try {
     return await computeScheduler.withHeavyTask('assistant-generate', async () => {
+      const onProgress = (stage: string, percent: number) => {
+        if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
+      };
+
       if (settings.aiProvider === 'google') {
         const prompts = buildAssistantPrompts(cues, Math.max(1, duration), request);
         const out = await generateAssistantWithGoogle({
-          apiKey: settings.googleApiKey,
+          apiKey: secrets.googleApiKey,
           request,
           cues,
           duration: Math.max(1, duration),
           signal: controller.signal,
-          onProgress: (stage, percent) => {
-            if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
-          }
+          onProgress
         });
         const chapters = request.includeChapters ? mergeChapterTitles(prompts.chapters, out.chapters) : [];
         return {
@@ -646,9 +665,36 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
         };
       }
 
+      if (settings.aiProvider === 'custom') {
+        const prompts = buildAssistantPrompts(cues, Math.max(1, duration), request);
+        const out = await generateAssistantWithCustom({
+          apiKey: secrets.customApiKey,
+          endpoint: settings.customApiEndpoint,
+          model: settings.customApiModel,
+          name: settings.customApiName,
+          authHeader: settings.customApiAuthHeader,
+          request,
+          cues,
+          duration: Math.max(1, duration),
+          signal: controller.signal,
+          onProgress
+        });
+        const chapters = request.includeChapters ? mergeChapterTitles(prompts.chapters, out.chapters) : [];
+        return {
+          titles: out.titles,
+          description: out.description,
+          tags: out.tags,
+          hashtags: out.hashtags,
+          chapters,
+          hook: out.hook,
+          modelId: `custom:${settings.customApiModel.replace(/[^a-zA-Z0-9._:-]+/g, '_')}`,
+          generatedAt: new Date().toISOString()
+        };
+      }
+
       const packs = await listModelPacks();
       const target = modelForThisPc(packs, modelId);
-      if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card, or switch to Google AI and add an API key.');
+      if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card, or switch to an API provider and add a key.');
       return generateAssistant({
         runtime: llmRuntime(),
         modelId: target.id,
@@ -659,10 +705,10 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
         onToken: token => {
           if (!e.sender.isDestroyed()) e.sender.send('assistant:token', token);
         },
-        onProgress: (stage, percent) => {
-          if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
-        }
+        onProgress
       });
+    }).catch((cause: any) => {
+      throw new Error(redact(cause?.message || String(cause)));
     });
   } finally {
     if (assistantController === controller) assistantController = null;

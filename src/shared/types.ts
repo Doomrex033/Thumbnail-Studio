@@ -112,7 +112,9 @@ export interface RenderOptions {
   outputDir: string;
 }
 
-export type AiProvider = 'local' | 'google';
+export type AiProvider = 'local' | 'google' | 'custom';
+
+export type ApiAuthHeader = 'bearer' | 'x-api-key';
 
 export interface AppSettings {
   outputDir: string;
@@ -122,10 +124,30 @@ export interface AppSettings {
   repeatSensitivity: number;
   /** Master switch for AI features (metadata generation, AI panel). */
   aiEnabled: boolean;
-  /** 'local' uses an imported GGUF pack; 'google' uses the Gemini API. */
+  /** 'local' uses a GGUF pack; 'google' and 'custom' use cloud APIs. */
   aiProvider: AiProvider;
-  /** Google AI Studio / Gemini API key. Stored locally only. */
-  googleApiKey: string;
+  /** Read-only flags: the renderer never receives the stored key itself. */
+  hasGoogleApiKey: boolean;
+  hasCustomApiKey: boolean;
+  /** Public configuration for an OpenAI-compatible custom provider. */
+  customApiName: string;
+  customApiEndpoint: string;
+  customApiModel: string;
+  customApiAuthHeader: ApiAuthHeader;
+}
+
+/** The renderer may send a key once, but reading settings never returns it. */
+export type SettingsPatch = Partial<AppSettings> & {
+  googleApiKey?: string;
+  customApiKey?: string;
+};
+
+export interface CustomProviderConfig {
+  apiKey: string;
+  endpoint: string;
+  model: string;
+  name?: string;
+  authHeader?: ApiAuthHeader;
 }
 
 export interface ShortsSettings {

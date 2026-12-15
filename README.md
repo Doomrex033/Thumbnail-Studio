@@ -12,7 +12,7 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 - **Offline caption translation** - machine-translate the caption text into another language with the bundled local model; only the burned-in text changes and the video audio is never translated or replaced. Importing captions starts the preview so they play immediately
 - **Custom thumbnail** - pick your own image for the thumbnail, or let the app auto-select one
 - **AI thumbnails** — a face-aware 6-up candidate grid, short overlay phrases from the local model, and a composed 1280x720 JPEG with a safe-zone scrim
-- **One-click AI Panel** — with AI switched on, a free Gemini API key or a local Qwen3 pack writes the title, description and tags while the panel analyses and renders a vertical short and a finished 1280x720 thumbnail in a single run
+- **One-click AI Panel** — with AI switched on, a free Gemini key, another provider’s API key, or a local Qwen3 pack writes the title, description and tags while the panel renders a vertical short and a finished 1280x720 thumbnail in one run. Saved keys are hidden.
 - **Auto-Shorts** — scores self-contained moments, plans a static face-aware 9:16 crop and renders a sequential queue with burned-in captions
 - **Offline AI Assistant** — titles, hook, description, tags, hashtags and chapter titles from a local Qwen3 GGUF pack, with no cloud calls
 - **Watches the finished cut while rendering** — the edited preview (cuts, layers and captions) plays back during the export
@@ -20,11 +20,11 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 - **Auto-trims dead air and repeated/static footage**, with one-click review before export
 - **Renders locally** at 360p / 480p / 720p / 1080p / 1440p / 4K, with quality, fps and audio presets
 
-By default everything runs offline and AI is off. Originals are never modified. When you explicitly turn AI on and choose Google AI, only the transcript digest is sent to Google to write packaging; video, audio and images stay on your PC.
+By default everything runs offline and AI is off. Originals are never modified. When you explicitly turn AI on and choose a cloud provider, only the transcript digest is sent to write packaging; video, audio and images stay on your PC.
 
 ## Download
 
-Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free. AI is off until you switch it on in the AI Panel: choose Google AI (paste a free-tier key from Google AI Studio) or import a Qwen3 GGUF pack for fully offline packaging. Shorts and thumbnails work with AI off.
+Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free. AI is off until you switch it on in the AI Panel: choose Google AI (free-tier key from Google AI Studio), another OpenAI-compatible provider (your own endpoint, model and key), or a Qwen3 GGUF pack for fully offline packaging. Shorts and thumbnails work with AI off.
 
 ## Projects, File menu and Help menu
 
@@ -101,6 +101,7 @@ npm run test:model-pack        # offline GGUF import: SHA-256, magic bytes, remo
 npm run test:llm-runtime       # local server lifecycle, streaming, cancel, idle unload (fake server)
 npm run test:assistant         # digest, chapters, strict validation and the one-repair retry
 npm run test:google            # Google packaging path with a fake key and fake fetch (no network)
+npm run test:custom            # OpenAI-compatible provider path with a fake key and fake fetch (no network)
 npm run test:ai-panel          # one-click card helpers: overlay text, candidate prep, render selection
 npm run test:thumbnail         # face-aware candidate grid and 1280x720 overlay composition
 npm run test:persistence       # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
@@ -256,16 +257,19 @@ The **AI Panel** at the top of the inspector turns a raw video into a publishabl
 
 1. If the project has no captions, it runs the same bundled offline Whisper model used by the Captions card.
 2. It scores the transcript with the Auto-Shorts engine, plans a face-aware vertical crop and approves the top candidates.
-3. Turn AI on, then choose **Google AI (free tier key)** and save a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), or choose **Local model (offline)** and import a Qwen3 GGUF pack. Either provider writes five titles, a hook, a description, tags and chapter titles. The key is stored locally (encrypted with Windows DPAPI when available), the model runs on `127.0.0.1`, and no video files are uploaded. Google mode sends only the transcript digest over the internet.
+3. Turn AI on, then choose **Google AI (free tier key)**, **Other provider (OpenAI-compatible)**, or **Local model (offline)**. Cloud providers write five titles, a hook, a description, tags and chapter titles from the transcript digest. For Google, paste a key from [Google AI Studio](https://aistudio.google.com/apikey). For another provider, enter its name, chat endpoint and model, choose `Authorization: Bearer` or `x-api-key`, then paste its key. For local mode, import a Qwen3 GGUF pack.
 4. It finds the best thumbnail frames, composes a 1280x720 JPEG using the AI title as the overlay, and renders the first 1–8 approved shorts to `outputDir\shorts\`.
+
+Saved keys are **write-only**: after you click **Save**, the input clears and the app only reports `Saved key is hidden`. The key is never returned by `getSettings()`, never shown in DevTools, and is encrypted with Windows DPAPI when available. No video, audio or image is uploaded. Local mode makes no network calls.
 
 Every media step reuses the existing local engines. Captions and shorts analysis finish before a model is loaded, and the local model is unloaded before the ffmpeg-heavy thumbnail and render steps. The card shows live progress, can be cancelled between or inside the render queue, and leaves finished files in place. If AI is off, no key is saved, or no local model is installed, the panel still produces shorts and a thumbnail and clearly says that text packaging was skipped.
 
 ### How to test the AI Panel
 
 ```powershell
-npm run typecheck                 # types, including the AI toggle and Google provider
-npm run test:google               # mock request/validation/error handling, no key or network needed
+npm run typecheck                 # types, including the AI toggle and both cloud providers
+npm run test:google               # Gemini request/validation/error handling with fake fetch
+npm run test:custom               # OpenAI-compatible request/header/validation with fake fetch
 npm run test:ai-panel             # card helpers: overlay text, candidate prep, render selection
 npm run test:assistant            # digest, chapters and strict JSON validation
 npm run dev                       # manual UI check
@@ -274,10 +278,11 @@ npm run dev                       # manual UI check
 Manual smoke test:
 
 1. Open a short video with clear speech and choose an output folder in **Export**.
-2. In **AI Panel**, confirm the button is disabled while **AI off**. Toggle **AI on**.
-3. To test Google mode, paste a free-tier Gemini key from `aistudio.google.com/apikey`, click **Save**, then click **Generate shorts, thumbnail + packaging**. Expect progress messages, shorts in `outputDir\shorts\`, a 1280x720 thumbnail in `outputDir`, and title/description/tags in the card. Free-tier rate limits apply.
-4. To test local mode, switch **AI provider** to **Local model (offline)**, import a Qwen3 `.gguf`, and run the same button. Expect the same output with no internet access.
-5. Toggle **AI off** again and confirm no model/API call starts; the **AI Assistant** generate button and **Suggest phrases** button are disabled.
+2. In **AI Panel**, confirm the generate button is disabled while **AI off**. Toggle **AI on**.
+3. To test Google mode, paste a free-tier Gemini key from `aistudio.google.com/apikey`, click **Save**, and confirm the field clears and shows **Saved key is hidden**. Click **Generate shorts, thumbnail + packaging**. Expect shorts in `outputDir\shorts\`, a 1280x720 thumbnail in `outputDir`, and title/description/tags in the card.
+4. To test another provider, select **Other provider (OpenAI-compatible)**, enter its endpoint and model, paste its key, click **Save**, and run the same button. Use **Remove** to delete a saved key; the app never displays it again.
+5. To test local mode, switch to **Local model (offline)**, import a Qwen3 `.gguf`, and run the same button with no internet access.
+6. Toggle **AI off** again and confirm no model/API call starts; the **AI Assistant** generate button and **Suggest phrases** button are disabled.
 
 ## Auto-Shorts
 
@@ -308,13 +313,13 @@ The server starts on the first generation only, idles out after two minutes, and
 
 On a PC with less than 12 GB of RAM, choosing the 4B pack shows a warning and defaults to the smallest installed pack that fits; the larger pack can still be forced for that run.
 
-Local assistant mode uploads nothing and uses no API key. If no pack is installed, the rest of the app is unaffected; the panel just shows an import prompt. The separate Google AI mode in the AI Panel uses a key only when you turn AI on and select it.
+Local assistant mode uploads nothing and uses no API key. If no pack is installed, the rest of the app is unaffected; the panel just shows an import prompt. Cloud modes in the AI Panel use a key only when you turn AI on and select Google or another provider; saved keys are hidden after they are stored.
 
 **Disk usage and removal:** a Qwen3 1.7B Q4_K_M pack is roughly 1.1 GB and the optional 4B pack is roughly 2.5 GB, stored only under `%LOCALAPPDATA%\Thumbnail Studio\models`. Use **Remove** next to a pack in the AI Assistant card to delete it; the installer itself stays model-free at under 1 GB. Packs can be re-imported later without reinstalling the app.
 
 ## Local files
 
-- Settings (AI toggle/provider; API key encrypted when Windows supports it): `%LOCALAPPDATA%\Thumbnail Studio\config.json`
+- Settings (AI toggle/provider and non-secret custom endpoint/model; API keys are encrypted when Windows supports it and never returned to the renderer): `%LOCALAPPDATA%\Thumbnail Studio\config.json`
 - Model packs: `%LOCALAPPDATA%\Thumbnail Studio\models\<id>\model.gguf`
 - Model phrase cache: `%LOCALAPPDATA%\Thumbnail Studio\models\cache\thumbnail-phrases.json`
 - LLM server log (rotated at 2 MB; no prompt/transcript text unless `THUMBNAIL_STUDIO_DEBUG_LLM=1`): `%LOCALAPPDATA%\Thumbnail Studio\logs\llm.log`
