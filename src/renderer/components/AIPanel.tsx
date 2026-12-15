@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  AppSettings,
   AssistantResult,
   ModelPackInfo,
   ShortsState,
@@ -27,6 +28,8 @@ interface AIPanelProps {
   cues: SubtitleCue[];
   keeps: KeepSegment[];
   outputDir: string;
+  settings: AppSettings | null;
+  onSettings: (next: AppSettings) => void;
   shorts: ShortsState;
   onShorts: (next: ShortsState) => void;
   assistant: AssistantResult | null;
@@ -71,6 +74,8 @@ export function AIPanel({
   cues,
   keeps,
   outputDir,
+  settings,
+  onSettings,
   shorts,
   onShorts,
   assistant,
@@ -97,6 +102,8 @@ export function AIPanel({
   const [error, setError] = useState('');
   const [rendered, setRendered] = useState(0);
   const [copied, setCopied] = useState('');
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
 
   const phaseRef = useRef<Phase>('idle');
   const videoRef = useRef(video);
@@ -104,6 +111,12 @@ export function AIPanel({
   const cancelledRef = useRef(false);
 
   useEffect(() => { videoRef.current = video; }, [video]);
+  useEffect(() => { setApiKeyDraft(settings?.googleApiKey ?? ''); }, [settings?.googleApiKey]);
+
+  const aiEnabled = settings?.aiEnabled ?? false;
+  const aiProvider = settings?.aiProvider ?? 'google';
+  const googleApiKey = settings?.googleApiKey ?? '';
+  const hasGoogleKey = googleApiKey.trim().length > 0;
 
   async function refreshPacks() {
     const list = await window.studio.listModelPacks();
@@ -144,6 +157,11 @@ export function AIPanel({
       offRender();
     };
   }, []);
+
+  async function saveSettings(patch: Partial<AppSettings>) {
+    const next = await window.studio.setSettings(patch);
+    onSettings(next);
+  }
 
   async function importModel() {
     if (importing || busy) return;
@@ -186,8 +204,16 @@ export function AIPanel({
 
   async function generateEverything() {
     if (busy) return;
+    if (!aiEnabled) {
+      setError('Turn AI on first. You can switch it off any time.');
+      return;
+    }
     if (!outputDir) {
       setError('Choose an output folder in the Export card first.');
+      return;
+    }
+    if (aiProvider === 'google' && !hasGoogleKey) {
+      setError('Add your Google AI API key, then try again.');
       return;
     }
     const initialVideoPath = video.path;
@@ -217,8 +243,6 @@ export function AIPanel({
           } catch (cause: any) {
             if (cancelledRef.current) throw new Error('__cancelled__');
             if (videoRef.current.path !== initialVideoPath) throw cause;
-            // Silent/unsupported audio should not block the thumbnail or the
-            // fixed-window shorts fallback.
             captionsSkipped = true;
             workingCues = [];
           }
@@ -228,12 +252,7 @@ export function AIPanel({
       phaseRef.current = 'analyze';
       setStage('Scoring the transcript and planning crops…');
       setPercent(17);
-      const analysis = await window.studio.analyzeShorts(
-        video.path,
-        workingCues,
-        shorts.settings,
-        keeps
-      );
+      const analysis = await window.studio.analyzeShorts(video.path, workingCues, shorts.settings, keeps);
       ensureActive(initialVideoPath);
       if (!analysis.candidates.length) {
         throw new Error('No strong moments were found. Try a longer target duration in Auto-Shorts.');
@@ -241,9 +260,10 @@ export function AIPanel({
       workingShorts = shortsStateFromAnalysis(analysis, shorts.settings);
       onShorts(workingShorts);
 
-      if (selectedModel && workingCues.length) {
+      const canUseMetadata = aiProvider === 'google' ? hasGoogleKey : Boolean(selectedModel);
+      if (canUseMetadata && workingCues.length) {
         phaseRef.current = 'metadata';
-        setStage('Writing the title, description and tags…');
+        setStage(aiProvider === 'google' ? 'Writing title, description and tags with Google AI…' : 'Writing the title, description and tags…');
         setPercent(37);
         try {
           const meta = await window.studio.generateAssistant(
@@ -255,7 +275,7 @@ export function AIPanel({
               includeChapters: true,
               tone
             },
-            selectedModel
+            aiProvider === 'local' ? selectedModel : undefined
           );
           ensureActive(initialVideoPath);
           workingAssistant = meta;
@@ -263,7 +283,6 @@ export function AIPanel({
         } catch (cause: any) {
           if (cancelledRef.current) throw new Error('__cancelled__');
           if (videoRef.current.path !== initialVideoPath) throw cause;
-          // Keep the media results even if the model returns unusable JSON.
           metadataFailed = true;
           metadataSkipped = true;
         }
@@ -275,11 +294,7 @@ export function AIPanel({
         phaseRef.current = 'thumbnails';
         setStage('Finding the best thumbnail frames…');
         setPercent(53);
-        const candidates = await window.studio.generateThumbnailCandidates(
-          video.path,
-          outputDir,
-          AUTO_PACKAGE_THUMBNAILS
-        );
+        const candidates = await window.studio.generateThumbnailCandidates(video.path, outputDir, AUTO_PACKAGE_THUMBNAILS);
         ensureActive(initialVideoPath);
         onThumbnailCandidates(candidates);
 
@@ -288,16 +303,8 @@ export function AIPanel({
           setStage('Composing the 1280×720 thumbnail…');
           setPercent(73);
           const best = candidates[0];
-          const text = overlayTextForThumbnail(
-            workingAssistant,
-            detectionText(analysis.candidates[0]?.title ?? '', video)
-          );
-          const overlay: ThumbnailOverlay = {
-            ...DEFAULT_THUMBNAIL_OVERLAY,
-            ...thumbnailOverlay,
-            enabled: Boolean(text),
-            text
-          };
+          const text = overlayTextForThumbnail(workingAssistant, detectionText(analysis.candidates[0]?.title ?? '', video));
+          const overlay: ThumbnailOverlay = { ...DEFAULT_THUMBNAIL_OVERLAY, ...thumbnailOverlay, enabled: Boolean(text), text };
           onThumbnailOverlay(overlay);
           const result = await window.studio.composeThumbnail({
             videoPath: video.path,
@@ -313,7 +320,6 @@ export function AIPanel({
       } catch (cause: any) {
         if (cancelledRef.current) throw new Error('__cancelled__');
         if (videoRef.current.path !== initialVideoPath) throw cause;
-        // A thumbnail is valuable but must not block the short renders.
         thumbnailFailed = true;
       }
 
@@ -327,11 +333,7 @@ export function AIPanel({
           setStage(`Rendering short ${index + 1} of ${targets.length}…`);
           setPercent(78 + Math.round((index / Math.max(1, targets.length)) * 22));
           const candidate = targets[index];
-          workingShorts = updateShortCandidate(workingShorts, candidate.id, {
-            status: 'rendering',
-            error: undefined,
-            outputPath: undefined
-          });
+          workingShorts = updateShortCandidate(workingShorts, candidate.id, { status: 'rendering', error: undefined, outputPath: undefined });
           onShorts(workingShorts);
           try {
             const output = await window.studio.renderShort({
@@ -342,26 +344,16 @@ export function AIPanel({
               outputDir,
               index: index + 1
             });
-            workingShorts = updateShortCandidate(workingShorts, candidate.id, {
-              status: 'done',
-              outputPath: output,
-              error: undefined
-            });
+            workingShorts = updateShortCandidate(workingShorts, candidate.id, { status: 'done', outputPath: output, error: undefined });
             shortsRendered += 1;
             setRendered(shortsRendered);
           } catch (cause: any) {
             if (cancelledRef.current || /abort|cancel/i.test(String(cause?.message || cause))) {
-              workingShorts = updateShortCandidate(workingShorts, candidate.id, {
-                status: 'idle',
-                error: undefined
-              });
+              workingShorts = updateShortCandidate(workingShorts, candidate.id, { status: 'idle', error: undefined });
               onShorts(workingShorts);
               break;
             }
-            workingShorts = updateShortCandidate(workingShorts, candidate.id, {
-              status: 'error',
-              error: cause?.message || String(cause)
-            });
+            workingShorts = updateShortCandidate(workingShorts, candidate.id, { status: 'error', error: cause?.message || String(cause) });
           }
           onShorts(workingShorts);
         }
@@ -375,7 +367,7 @@ export function AIPanel({
         if (captionsSkipped) notes.push('no captions');
         if (thumbnailFailed) notes.push('thumbnail unavailable');
         if (metadataFailed) notes.push('packaging failed');
-        else if (metadataSkipped) notes.push('no model');
+        else if (metadataSkipped) notes.push(aiProvider === 'google' ? 'no API key' : 'no local model');
         setPercent(100);
         setStage(
           `Done — ${shortsRendered} short${shortsRendered === 1 ? '' : 's'}` +
@@ -383,17 +375,7 @@ export function AIPanel({
           `${metadataSkipped ? ', media only' : ', packaging ready'}` +
           `${notes.length ? ` (${notes.join(', ')})` : ''}.`
         );
-        onNotify(
-          `AI run finished: ${shortsRendered} short${shortsRendered === 1 ? '' : 's'}` +
-          `${thumbnailDone ? ' and a thumbnail' : ''}` +
-          `${metadataFailed
-            ? '. Packaging failed — the media results were kept.'
-            : metadataSkipped
-              ? captionsSkipped && selectedModel
-                ? '. No captions were available, so packaging was skipped.'
-                : '. Import a model for titles and tags.'
-              : '.'}`
-        );
+        onNotify(`AI run finished: ${shortsRendered} short${shortsRendered === 1 ? '' : 's'}${thumbnailDone ? ' and a thumbnail' : ''}.`);
       }
     } catch (cause: any) {
       const message = cause?.message || String(cause);
@@ -413,10 +395,7 @@ export function AIPanel({
     if (!busy) return;
     cancelledRef.current = true;
     setStage('Cancelling…');
-    await Promise.allSettled([
-      window.studio.cancelAssistant(),
-      window.studio.cancelShortRender()
-    ]);
+    await Promise.allSettled([window.studio.cancelAssistant(), window.studio.cancelShortRender()]);
   }
 
   function markCopied(label: string) {
@@ -427,90 +406,134 @@ export function AIPanel({
   const noModel = packs.length === 0;
   const title = assistant?.titles?.[0] ?? '';
   const shortReady = shorts.candidates.filter(candidate => candidate.status === 'done').length;
+  const canGenerate = aiEnabled && Boolean(outputDir) && (aiProvider === 'google' ? hasGoogleKey : true);
 
   return (
     <section className="panel inspector-card ai-panel">
       <div className="panel-head compact">
         <div>
-          <span className="eyebrow">One click · fully offline</span>
+          <span className="eyebrow">One click · you control when AI runs</span>
           <h2>AI Panel</h2>
         </div>
-        <span className={`source-chip ${busy ? 'is-caption' : ''}`}>
-          {busy ? 'Working' : assistant ? 'Packaged' : noModel ? 'Media only' : 'Ready'}
-        </span>
+        <label className="ai-toggle" title="Turn AI features on or off">
+          <input
+            type="checkbox"
+            checked={aiEnabled}
+            onChange={event => { void saveSettings({ aiEnabled: event.target.checked }); }}
+            disabled={busy}
+          />
+          <span>{aiEnabled ? 'AI on' : 'AI off'}</span>
+        </label>
       </div>
 
       <p className="ai-lede">
-        Makes a vertical short, a 1280×720 thumbnail and the title, description and tags
-        in one run. A free local Qwen3 model writes the packaging; nothing is uploaded.
+        Makes a vertical short, a 1280x720 thumbnail and the title, description and tags in one run.
+        AI stays off until you switch it on, so you decide when any AI work may run.
       </p>
 
-      <div className="assistant-model-row">
-        <select
-          value={selectedModel}
-          onChange={event => setSelectedModel(event.target.value)}
-          disabled={busy || noModel || importing}
-          title="Local GGUF model pack"
-        >
-          {noModel && <option value="">No model installed — media only</option>}
-          {packs.map(pack => (
-            <option key={pack.id} value={pack.id}>{pack.name}</option>
-          ))}
-        </select>
-        <button className="btn tiny" onClick={importModel} disabled={busy || importing}>
-          {importing ? 'Importing…' : packs.length ? 'Import another .gguf…' : 'Import free Qwen3 .gguf…'}
-        </button>
+      <div className="ai-provider-row">
+        <label>
+          <span>AI provider</span>
+          <select
+            value={aiProvider}
+            onChange={event => { void saveSettings({ aiProvider: event.target.value as 'local' | 'google' }); }}
+            disabled={busy}
+          >
+            <option value="google">Google AI (free tier key)</option>
+            <option value="local">Local model (offline)</option>
+          </select>
+        </label>
       </div>
-      {noModel && (
+
+      {aiProvider === 'google' && (
+        <div className="ai-key-block">
+          <label>
+            <span>Google AI API key</span>
+            <div className="ai-key-row">
+              <input
+                type={showApiKey ? 'text' : 'password'}
+                value={apiKeyDraft}
+                onChange={event => setApiKeyDraft(event.target.value)}
+                placeholder="Paste your free Gemini API key"
+                disabled={busy || !aiEnabled}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button className="btn tiny" type="button" onClick={() => setShowApiKey(value => !value)} disabled={busy}>
+                {showApiKey ? 'Hide' : 'Show'}
+              </button>
+              <button
+                className="btn tiny primary"
+                type="button"
+                disabled={busy || !aiEnabled || apiKeyDraft === googleApiKey}
+                onClick={() => {
+                  void saveSettings({ googleApiKey: apiKeyDraft.trim() })
+                    .then(() => onNotify('API key saved locally.'));
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </label>
+          <div className="log card-hint">
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+              Get a free API key from Google AI Studio
+            </a>
+            . The key is saved on this PC (encrypted when Windows supports it). With AI on, only the
+            transcript digest is sent to Google; video files are never uploaded.
+          </div>
+        </div>
+      )}
+
+      {aiProvider === 'local' && (
+        <>
+          <div className="assistant-model-row">
+            <select
+              value={selectedModel}
+              onChange={event => setSelectedModel(event.target.value)}
+              disabled={busy || noModel || importing}
+              title="Local GGUF model pack"
+            >
+              {noModel && <option value="">No model installed - media only</option>}
+              {packs.map(pack => (<option key={pack.id} value={pack.id}>{pack.name}</option>))}
+            </select>
+            <button className="btn tiny" onClick={importModel} disabled={busy || importing}>
+              {importing ? 'Importing…' : packs.length ? 'Import another .gguf…' : 'Import free Qwen3 .gguf…'}
+            </button>
+          </div>
+          <div className="log card-hint">Local mode is fully offline. Without a model, titles/description/tags are skipped.</div>
+        </>
+      )}
+
+      {!aiEnabled && (
         <div className="log card-hint">
-          Without a model the panel still analyses and renders shorts plus a thumbnail;
-          titles, description and tags are skipped. The model pack is a free local file.
+          AI is off. Turn it on when you want packaging; shorts, thumbnails and all other editing tools still work.
         </div>
       )}
 
       <div className="ai-options">
         <label>
           <span>Shorts</span>
-          <input
-            type="number"
-            min={0}
-            max={AUTO_PACKAGE_MAX_SHORTS}
-            value={shortCount}
-            onChange={event => setShortCount(clampShortCount(Number(event.target.value)))}
-            disabled={busy || !renderShorts}
-          />
+          <input type="number" min={0} max={AUTO_PACKAGE_MAX_SHORTS} value={shortCount} onChange={event => setShortCount(clampShortCount(Number(event.target.value)))} disabled={busy || !renderShorts} />
         </label>
         <label>
           <span>Tone</span>
           <select value={tone} onChange={event => setTone(event.target.value as Tone)} disabled={busy}>
-            {Object.entries(TONE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
+            {Object.entries(TONE_LABELS).map(([value, label]) => (<option key={value} value={value}>{label}</option>))}
           </select>
         </label>
         <label>
           <span>Language</span>
-          <input
-            value={language}
-            onChange={event => setLanguage(event.target.value)}
-            maxLength={40}
-            disabled={busy}
-            placeholder="English"
-          />
+          <input value={language} onChange={event => setLanguage(event.target.value)} maxLength={40} disabled={busy} placeholder="English" />
         </label>
         <label className="assistant-check ai-render-check">
-          <input
-            type="checkbox"
-            checked={renderShorts}
-            onChange={event => setRenderShorts(event.target.checked)}
-            disabled={busy}
-          />
+          <input type="checkbox" checked={renderShorts} onChange={event => setRenderShorts(event.target.checked)} disabled={busy} />
           <span>Render shorts</span>
         </label>
       </div>
 
       <div className="row card-actions">
-        <button className="btn primary" onClick={generateEverything} disabled={busy || !outputDir}>
+        <button className="btn primary" onClick={generateEverything} disabled={busy || !canGenerate}>
           <Icon name="sparkles" size={15} />
           {busy ? 'Making everything…' : 'Generate shorts, thumbnail + packaging'}
         </button>
@@ -519,17 +542,13 @@ export function AIPanel({
 
       {busy && (
         <>
-          <div className="progress ai-progress">
-            <span style={{ width: `${Math.max(2, percent)}%` }} />
-          </div>
+          <div className="progress ai-progress"><span style={{ width: `${Math.max(2, percent)}%` }} /></div>
           <div className="log card-hint">{stage || 'Working…'}</div>
         </>
       )}
       {!busy && stage && <div className="log card-hint">{stage}</div>}
       {error && <div className="form-status is-error">{error}</div>}
-      {!outputDir && (
-        <div className="log card-hint">Choose an output folder in the Export card to save the results.</div>
-      )}
+      {!outputDir && <div className="log card-hint">Choose an output folder in the Export card to save the results.</div>}
 
       {(assistant || thumbnailCandidates.length > 0 || shortReady > 0) && (
         <div className="ai-result">
@@ -546,12 +565,7 @@ export function AIPanel({
                 <p className="ai-result-title">{title}</p>
               </div>
               <div className="row">
-                <button
-                  className="btn tiny"
-                  onClick={() => { void copyText(title); markCopied('title'); onNotify('Title copied'); }}
-                >
-                  {copied === 'title' ? 'Copied' : 'Copy'}
-                </button>
+                <button className="btn tiny" onClick={() => { void copyText(title); markCopied('title'); onNotify('Title copied'); }}>{copied === 'title' ? 'Copied' : 'Copy'}</button>
                 <button className="btn tiny" onClick={() => onUseTitle(title)}>Use</button>
               </div>
             </div>
@@ -563,25 +577,14 @@ export function AIPanel({
                 <span className="ai-result-label">Description</span>
                 <p className="ai-result-description">{assistant.description}</p>
               </div>
-              <button
-                className="btn tiny"
-                onClick={() => {
-                  void copyText(assistant.description);
-                  markCopied('description');
-                  onNotify('Description copied');
-                }}
-              >
-                {copied === 'description' ? 'Copied' : 'Copy'}
-              </button>
+              <button className="btn tiny" onClick={() => { void copyText(assistant.description); markCopied('description'); onNotify('Description copied'); }}>{copied === 'description' ? 'Copied' : 'Copy'}</button>
             </div>
           )}
 
           {assistant && assistant.tags.length > 0 && (
             <div>
               <span className="ai-result-label">Tags</span>
-              <div className="assistant-chips">
-                {assistant.tags.slice(0, 12).map(tag => <span key={tag}>{tag}</span>)}
-              </div>
+              <div className="assistant-chips">{assistant.tags.slice(0, 12).map(tag => <span key={tag}>{tag}</span>)}</div>
             </div>
           )}
 

@@ -19,7 +19,9 @@ import { ffmpegBinary } from './video/ffmpeg-util';
 import { computeScheduler } from './ai/scheduler';
 import { listModelPacks, importModelPackFromPath, removeModelPack, chooseModelForMemory } from './ai/models';
 import { llmRuntime } from './ai/llm-runtime';
-import { generateAssistant } from './ai/assistant';
+import { buildAssistantPrompts, generateAssistant } from './ai/assistant';
+import { generateAssistantWithGoogle, GOOGLE_MODEL } from './ai/google';
+import { mergeChapterTitles } from '../shared/chapters';
 import { getSettings, setSettings } from './store/settings';
 import { handleMediaProtocol, registerMediaScheme } from './media/protocol';
 import type {
@@ -536,6 +538,7 @@ ipcMain.handle('thumbnail:compose', async (_e, payload: {
 });
 
 ipcMain.handle('thumbnail:phrases', async (_e, snippets: string[], duration: number) => {
+  if (!getSettings().aiEnabled) return [];
   const packs = await listModelPacks();
   const target = packs[0];
   if (!target) return [];
@@ -581,6 +584,7 @@ ipcMain.handle('models:remove', async (_e, id: string) => {
 ipcMain.handle('llm:status', () => llmRuntime().status());
 
 ipcMain.handle('llm:start', async (_e, modelId: string) => {
+  if (!getSettings().aiEnabled) throw new Error('AI is turned off. Turn AI on in the AI Panel first.');
   const packs = await listModelPacks();
   const target = modelForThisPc(packs, modelId);
   if (!target) throw new Error('No model pack is installed. Import one first.');
@@ -595,9 +599,11 @@ ipcMain.handle('llm:stop', async () => {
 
 ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelId?: string) => {
   if (assistantController) throw new Error('The assistant is already writing. Wait for it to finish.');
-  const packs = await listModelPacks();
-  const target = modelForThisPc(packs, modelId);
-  if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card.');
+  const settings = getSettings();
+  if (!settings.aiEnabled) throw new Error('AI is turned off. Turn AI on in the AI Panel to generate packaging.');
+  if (settings.aiProvider === 'google' && !String(settings.googleApiKey || '').trim()) {
+    throw new Error('Add your Google AI API key in the AI Panel first.');
+  }
 
   const cues = Array.isArray(request?.cues) ? request.cues : [];
   const cueDuration = cues.reduce((max, cue) => Math.max(max, Number(cue?.end) || 0), 0);
@@ -614,8 +620,36 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
   const controller = new AbortController();
   assistantController = controller;
   try {
-    return await computeScheduler.withHeavyTask('assistant-generate', () =>
-      generateAssistant({
+    return await computeScheduler.withHeavyTask('assistant-generate', async () => {
+      if (settings.aiProvider === 'google') {
+        const prompts = buildAssistantPrompts(cues, Math.max(1, duration), request);
+        const out = await generateAssistantWithGoogle({
+          apiKey: settings.googleApiKey,
+          request,
+          cues,
+          duration: Math.max(1, duration),
+          signal: controller.signal,
+          onProgress: (stage, percent) => {
+            if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
+          }
+        });
+        const chapters = request.includeChapters ? mergeChapterTitles(prompts.chapters, out.chapters) : [];
+        return {
+          titles: out.titles,
+          description: out.description,
+          tags: out.tags,
+          hashtags: out.hashtags,
+          chapters,
+          hook: out.hook,
+          modelId: `google:${GOOGLE_MODEL}`,
+          generatedAt: new Date().toISOString()
+        };
+      }
+
+      const packs = await listModelPacks();
+      const target = modelForThisPc(packs, modelId);
+      if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card, or switch to Google AI and add an API key.');
+      return generateAssistant({
         runtime: llmRuntime(),
         modelId: target.id,
         request,
@@ -628,8 +662,8 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
         onProgress: (stage, percent) => {
           if (!e.sender.isDestroyed()) e.sender.send('assistant:progress', stage, percent);
         }
-      })
-    );
+      });
+    });
   } finally {
     if (assistantController === controller) assistantController = null;
   }

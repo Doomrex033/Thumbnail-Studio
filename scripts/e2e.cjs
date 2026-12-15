@@ -4,7 +4,7 @@
  *
  * Run after `npm run build`: npx electron scripts/e2e.cjs
  */
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, safeStorage, shell } = require('electron');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -36,6 +36,17 @@ app.whenReady().then(async () => {
 
     const settings = await call('window.studio.getSettings()');
     console.log('settings:', JSON.stringify(settings));
+
+    // Verify the optional key round-trips and is not plaintext on disk.
+    const secret = 'e2e-secret-key';
+    const keySettings = await call(`window.studio.setSettings({ googleApiKey: ${JSON.stringify(secret)} })`);
+    if (keySettings.googleApiKey !== secret) throw new Error('API key did not round-trip.');
+    if (safeStorage.isEncryptionAvailable()) {
+      const raw = fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8');
+      if (raw.includes(secret)) throw new Error('API key was written in plain text.');
+    }
+    const cleared = await call('window.studio.setSettings({ googleApiKey: "" })');
+    if (cleared.googleApiKey !== '') throw new Error('API key did not clear.');
 
     const info = await call(`window.studio.probe(${JSON.stringify(sample)})`);
     console.log('probe:', info.width + 'x' + info.height, info.duration + 's');

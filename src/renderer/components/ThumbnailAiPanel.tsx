@@ -10,6 +10,7 @@ import { Icon } from './Icons';
 
 interface ThumbnailAiPanelProps {
   video: VideoInfo;
+  aiEnabled: boolean;
   cues: SubtitleCue[];
   outputDir: string;
   candidates: ThumbnailCandidate[];
@@ -34,6 +35,7 @@ function snippetFor(cues: SubtitleCue[], time: number): string {
 
 export function ThumbnailAiPanel({
   video,
+  aiEnabled,
   cues,
   outputDir,
   candidates,
@@ -87,7 +89,7 @@ export function ThumbnailAiPanel({
   }
 
   async function suggestPhrases() {
-    if (phrasesBusy || !candidates.length) return;
+    if (phrasesBusy || !aiEnabled || !candidates.length) return;
     setPhrasesBusy(true);
     setError('');
     try {
@@ -150,11 +152,22 @@ export function ThumbnailAiPanel({
           {busy === 'find' ? 'Finding…' : candidates.length ? 'Find again' : 'Find best frames'}
         </button>
         {candidates.length > 0 && (
-          <button className="btn tiny" onClick={suggestPhrases} disabled={phrasesBusy || composeBusy}>
+          <button
+            className="btn tiny"
+            onClick={suggestPhrases}
+            disabled={phrasesBusy || composeBusy || !aiEnabled}
+            title={aiEnabled ? 'Use the local model to write overlay phrases' : 'Turn AI on in the AI Panel to suggest phrases'}
+          >
             {phrasesBusy ? 'Writing phrases…' : 'Suggest phrases'}
           </button>
         )}
       </div>
+
+      {!aiEnabled && (
+        <div className="log card-hint">
+          AI is off. Finding frames and composing a thumbnail still work; only model-written phrases are disabled.
+        </div>
+      )}
 
       {busy === 'find' && (
         <>

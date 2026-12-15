@@ -1474,7 +1474,7 @@ export function App() {
                 <div className="menu-separator" />
                 <div className="menu-footnote">
                   <Icon name="shield" size={14} />
-                  100% offline. Nothing leaves this PC.
+                  AI off by default. Nothing leaves this PC until you turn it on.
                 </div>
               </div>
             )}
@@ -1518,7 +1518,7 @@ export function App() {
             <h1>Cut, caption and export like a studio.</h1>
             <p className="hero-lede">
               Thumbnail Studio removes dead air, finds the best thumbnail and translates captions
-              entirely on this PC. No accounts, no uploads, no API keys.
+              entirely on this PC. No accounts, no uploads and no API keys required. Optional AI is off until you enable it.
             </p>
             <div className="hero-actions">
               <button className="btn primary large" onClick={openVideo} disabled={!!busy}>
@@ -1844,6 +1844,8 @@ export function App() {
               cues={subtitleTiming === 'source' ? displayCues : []}
               keeps={keeps}
               outputDir={renderOpts.outputDir || settings?.outputDir || ''}
+              settings={settings}
+              onSettings={next => setSettings(next)}
               shorts={shorts}
               onShorts={setShorts}
               assistant={assistant}
@@ -1917,6 +1919,7 @@ export function App() {
               {video && (
                 <ThumbnailAiPanel
                   video={video}
+                  aiEnabled={settings?.aiEnabled ?? false}
                   cues={subtitleTiming === 'source' ? displayCues : []}
                   outputDir={renderOpts.outputDir || settings?.outputDir || ''}
                   candidates={thumbnailCandidates}
@@ -2168,6 +2171,7 @@ export function App() {
 
             <AssistantPanel
               video={video}
+              aiEnabled={settings?.aiEnabled ?? false}
               cues={subtitleTiming === 'source' ? displayCues : []}
               value={assistant}
               onChange={setAssistant}
@@ -2291,14 +2295,14 @@ export function App() {
           <li><Icon name="check" size={14} /> Thumbnail selection, subtitle export and up to 4K rendering</li>
         </ul>
         <p className="modal-hint">
-          AI features run locally. Model packs are optional and never uploaded. Download a pack, import it
+          AI is off by default. Choose a local model pack to run entirely offline, or turn on Google AI with your own free-tier key. Model packs are optional and never uploaded. Download a pack, import it
           in the AI Panel or AI Assistant card, and remove it any time to free disk space.
         </p>
         <div className="about-meta">
           <div><span>Designed &amp; built by</span><strong>{DEVELOPER_NAME}</strong></div>
           <div><span>Contact</span><strong>{DEVELOPER_EMAIL}</strong></div>
           <div><span>License</span><strong>MIT</strong></div>
-          <div><span>Privacy</span><strong>100% on-device</strong></div>
+          <div><span>Privacy</span><strong>Off by default</strong></div>
         </div>
       </Modal>
 

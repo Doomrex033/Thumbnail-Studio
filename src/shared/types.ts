@@ -112,12 +112,20 @@ export interface RenderOptions {
   outputDir: string;
 }
 
+export type AiProvider = 'local' | 'google';
+
 export interface AppSettings {
   outputDir: string;
   silenceThresholdDb: number;
   minSilenceSeconds: number;
   paddingMs: number;
   repeatSensitivity: number;
+  /** Master switch for AI features (metadata generation, AI panel). */
+  aiEnabled: boolean;
+  /** 'local' uses an imported GGUF pack; 'google' uses the Gemini API. */
+  aiProvider: AiProvider;
+  /** Google AI Studio / Gemini API key. Stored locally only. */
+  googleApiKey: string;
 }
 
 export interface ShortsSettings {

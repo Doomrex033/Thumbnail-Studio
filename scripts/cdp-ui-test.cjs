@@ -417,16 +417,43 @@ async function main() {
     process.exit(1);
   }
 
+  // AI controls: AI starts off, so no model/API work can begin accidentally.
+  const aiUi = await evaluate(`(() => {
+    const panel = document.querySelector('.ai-panel');
+    const toggle = panel?.querySelector('.ai-toggle input');
+    const provider = panel?.querySelector('.ai-provider-row select');
+    const key = panel?.querySelector('.ai-key-row input');
+    const generate = panel ? [...panel.querySelectorAll('button')]
+      .find(b => b.textContent.includes('Generate shorts')) : null;
+    return {
+      panel: !!panel,
+      toggle: !!toggle,
+      toggleOff: !!toggle && !toggle.checked,
+      provider: provider?.value || '',
+      key: !!key,
+      generateDisabled: generate ? generate.disabled : true
+    };
+  })()`);
+  console.log('AI PANEL UI', JSON.stringify(aiUi));
+  if (!aiUi.panel || !aiUi.toggle || !aiUi.toggleOff || aiUi.provider !== 'google' ||
+      !aiUi.key || !aiUi.generateDisabled) {
+    console.error('UI DRIVE FAILED: AI panel toggle/provider/key controls are missing.');
+    process.exit(1);
+  }
+
   // Project + menu UI: File/Help menus and key modals must be present.
   const menuUi = await evaluate(`({
     fileMenu: !![...document.querySelectorAll('.menu-trigger')].find(b => b.textContent.includes('File')),
     helpMenu: !![...document.querySelectorAll('.menu-trigger')].find(b => b.textContent.includes('Help')),
-    saveDisabled: !![...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save' && b.disabled),
+    saveEnabled: [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Save' && !b.disabled),
+    saveButtons: [...document.querySelectorAll('button')]
+      .filter(b => b.textContent.trim() === 'Save')
+      .map(b => ({ disabled: b.disabled, className: b.className })),
     projectLabel: document.querySelector('.project-pill strong')?.textContent || '',
     unsaved: !!document.querySelector('.project-pill.is-dirty em')
   })`);
   console.log('PROJECT MENU UI', JSON.stringify(menuUi));
-  if (!menuUi.fileMenu || !menuUi.helpMenu || menuUi.saveDisabled || !menuUi.projectLabel || !menuUi.unsaved) {
+  if (!menuUi.fileMenu || !menuUi.helpMenu || !menuUi.saveEnabled || !menuUi.projectLabel || !menuUi.unsaved) {
     console.error('UI DRIVE FAILED: project/menu UI is missing or dirty state is wrong.');
     process.exit(1);
   }

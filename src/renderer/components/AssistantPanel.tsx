@@ -9,6 +9,7 @@ import { Icon } from './Icons';
 
 interface AssistantPanelProps {
   video: VideoInfo | null;
+  aiEnabled: boolean;
   cues: SubtitleCue[];
   value: AssistantResult | null;
   onChange: (next: AssistantResult | null) => void;
@@ -20,7 +21,7 @@ function copyText(text: string): Promise<void> {
   return navigator.clipboard.writeText(text);
 }
 
-export function AssistantPanel({ video, cues, value, onChange, onUseTitle, onNotify }: AssistantPanelProps) {
+export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseTitle, onNotify }: AssistantPanelProps) {
   const [packs, setPacks] = useState<ModelPackInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [language, setLanguage] = useState('English');
@@ -99,6 +100,10 @@ export function AssistantPanel({ video, cues, value, onChange, onUseTitle, onNot
 
   async function generate() {
     if (busy) return;
+    if (!aiEnabled) {
+      setError('AI is turned off. Turn it on in the AI Panel first.');
+      return;
+    }
     if (!video) {
       setError('Open a video first.');
       return;
@@ -172,7 +177,9 @@ export function AssistantPanel({ video, cues, value, onChange, onUseTitle, onNot
           <span className="eyebrow">Offline local model</span>
           <h2>AI Assistant</h2>
         </div>
-        <span className="source-chip">{value ? 'Generated' : noModel ? 'No model' : 'Ready'}</span>
+        <span className="source-chip">
+          {!aiEnabled ? 'AI off' : value ? 'Generated' : noModel ? 'No model' : 'Ready'}
+        </span>
       </div>
 
       <div className="assistant-model-row">
@@ -244,6 +251,11 @@ export function AssistantPanel({ video, cues, value, onChange, onUseTitle, onNot
         </label>
       </div>
 
+      {!aiEnabled && (
+        <div className="log card-hint">
+          AI is off, so this card will not load or run a model. Turn AI on in the AI Panel when you want packaging.
+        </div>
+      )}
       {noCaptions && (
         <div className="log card-hint">
           No captions are loaded. Generate captions first so the model has a transcript to work from.
@@ -254,7 +266,7 @@ export function AssistantPanel({ video, cues, value, onChange, onUseTitle, onNot
         <button
           className="btn primary"
           onClick={generate}
-          disabled={busy || noModel || noCaptions || !video}
+          disabled={busy || !aiEnabled || noModel || noCaptions || !video}
         >
           <Icon name="sparkles" size={15} />
           {busy ? 'Writing…' : value ? 'Regenerate' : 'Generate packaging'}
