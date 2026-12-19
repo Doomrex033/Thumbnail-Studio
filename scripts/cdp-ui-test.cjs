@@ -417,7 +417,14 @@ async function main() {
     process.exit(1);
   }
 
-  // AI controls: AI starts off, so no model/API work can begin accidentally.
+  // AI controls: force AI off so no model/API work can begin accidentally,
+  // even if a previous run left it enabled in the persisted settings.
+  await evaluate(`(() => {
+    const toggle = document.querySelector('.ai-panel .ai-toggle input');
+    if (toggle && toggle.checked) toggle.click();
+    return true;
+  })()`);
+  await new Promise(resolve => setTimeout(resolve, 200));
   const aiUi = await evaluate(`(() => {
     const panel = document.querySelector('.ai-panel');
     const toggle = panel?.querySelector('.ai-toggle input');
@@ -444,6 +451,68 @@ async function main() {
       !aiUi.providerOptions.includes('custom') || !aiUi.key || aiUi.keyType !== 'password' ||
       aiUi.keyValue !== '' || aiUi.showButton || !aiUi.generateDisabled) {
     console.error('UI DRIVE FAILED: AI panel toggle/provider/key controls are missing or the key is visible.');
+    process.exit(1);
+  }
+
+  // Shorts preview temporarily switches the program monitor to 9:16, then
+  // returns it to the normal horizontal editor view.
+  const shortPreviewUi = await evaluate(`(async () => {
+    const panel = document.querySelector('.shorts-panel');
+    if (!panel) return { panel: false };
+    const analyze = [...panel.querySelectorAll('button')]
+      .find(b => b.textContent.includes('Analyze moments'));
+    if (!analyze) return { analyze: false };
+    analyze.click();
+    const until = (test, timeout) => new Promise(resolve => {
+      const started = Date.now();
+      const loop = () => {
+        const value = test();
+        if (value || Date.now() - started > timeout) resolve(Boolean(value));
+        else setTimeout(loop, 200);
+      };
+      loop();
+    });
+    const found = await until(() => [...panel.querySelectorAll('button')]
+      .find(b => b.textContent.trim() === 'Preview'), 30000);
+    if (!found) return { analyze: true, candidates: false };
+    const ratioOf = element => {
+      const rect = element?.getBoundingClientRect();
+      return rect && rect.height ? Math.round((rect.width / rect.height) * 100) / 100 : 0;
+    };
+    const before = !!document.querySelector('.player-stage.is-short');
+    [...panel.querySelectorAll('button')].find(b => b.textContent.trim() === 'Preview').click();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const stage = document.querySelector('.player-stage');
+    const during = {
+      vertical: !!stage?.classList.contains('is-short'),
+      ratio: ratioOf(stage),
+      badge: document.querySelector('.player-badge')?.textContent || ''
+    };
+    // Simulate metadata arriving after the preview started; it must not cancel 9:16.
+    document.querySelector('.player-video')?.dispatchEvent(new Event('loadedmetadata'));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const afterMetadata = {
+      vertical: !!document.querySelector('.player-stage.is-short'),
+      ratio: ratioOf(document.querySelector('.player-stage'))
+    };
+    const returned = await until(() => !document.querySelector('.player-stage.is-short'), 30000);
+    const afterStage = document.querySelector('.player-stage');
+    const after = {
+      horizontal: !afterStage?.classList.contains('is-short'),
+      ratio: ratioOf(afterStage)
+    };
+    return { panel: true, analyze: true, candidates: true, before, during, afterMetadata, after, returned };
+  })()`);
+  console.log('SHORT PREVIEW UI', JSON.stringify(shortPreviewUi));
+  if (!shortPreviewUi.panel || !shortPreviewUi.analyze || !shortPreviewUi.candidates ||
+      shortPreviewUi.before || !shortPreviewUi.during.vertical ||
+      !(shortPreviewUi.during.ratio > 0.45 && shortPreviewUi.during.ratio < 0.7) ||
+      !shortPreviewUi.during.badge.includes('Short preview') ||
+      !shortPreviewUi.afterMetadata.vertical ||
+      !(shortPreviewUi.afterMetadata.ratio > 0.45 && shortPreviewUi.afterMetadata.ratio < 0.7) ||
+      !shortPreviewUi.returned ||
+      !shortPreviewUi.after.horizontal || !(shortPreviewUi.after.ratio > 1.5)) {
+    console.error('UI DRIVE FAILED: Shorts preview did not switch to 9:16 and back.');
     process.exit(1);
   }
 

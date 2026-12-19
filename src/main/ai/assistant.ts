@@ -9,7 +9,7 @@ import type {
 import { extractJsonObject, stripThinking, type ChatMessage, type LlmRuntime } from './llm-runtime';
 
 /**
- * Assistant pipeline: digest -> prompt -> local model -> strict validation ->
+ * Assistant pipeline: digest -> prompt -> local model (any imported GGUF) -> strict validation ->
  * normalized AssistantResult. The model never supplies timestamps; chapters are
  * merged with the caption-derived candidates in `chapters.ts`.
  */

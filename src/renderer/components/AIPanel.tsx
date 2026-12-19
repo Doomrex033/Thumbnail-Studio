@@ -631,16 +631,16 @@ export function AIPanel({
               value={selectedModel}
               onChange={event => setSelectedModel(event.target.value)}
               disabled={busy || noModel || importing}
-              title="Local GGUF model pack"
+              title="Local GGUF model"
             >
               {noModel && <option value="">No model installed - media only</option>}
               {packs.map(pack => (<option key={pack.id} value={pack.id}>{pack.name}</option>))}
             </select>
             <button className="btn tiny" onClick={importModel} disabled={busy || importing}>
-              {importing ? 'Importing…' : packs.length ? 'Import another .gguf…' : 'Import free Qwen3 .gguf…'}
+              {importing ? 'Importing...' : packs.length ? 'Import another .gguf...' : 'Import .gguf model...'}
             </button>
           </div>
-          <div className="log card-hint">Local mode is fully offline. Without a model, titles/description/tags are skipped.</div>
+          <div className="log card-hint">Local mode is fully offline. Import any GGUF model that fits your PC. Without a model, titles/description/tags are skipped.</div>
         </>
       )}
 

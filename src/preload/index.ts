@@ -11,6 +11,19 @@ const api = {
   saveProject: (project: any, targetPath?: string) => ipcRenderer.invoke('project:save', project, targetPath),
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   checkForUpdates: () => ipcRenderer.invoke('app:checkUpdates'),
+  checkForUpdatesOnline: () => ipcRenderer.invoke('app:checkUpdatesOnline'),
+  downloadUpdate: (info: any) => ipcRenderer.invoke('app:downloadUpdate', info),
+  installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
+  onUpdateProgress: (cb: (progress: any) => void) => {
+    const listener = (_: any, progress: any) => cb(progress);
+    ipcRenderer.on('app:updateProgress', listener);
+    return () => ipcRenderer.removeListener('app:updateProgress', listener);
+  },
+  onUpdateAvailable: (cb: (info: any) => void) => {
+    const listener = (_: any, info: any) => cb(info);
+    ipcRenderer.on('app:updateAvailable', listener);
+    return () => ipcRenderer.removeListener('app:updateAvailable', listener);
+  },
   setWindowTitle: (title: string) => ipcRenderer.invoke('app:setTitle', title),
   confirmClose: () => ipcRenderer.invoke('app:confirmClose'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),

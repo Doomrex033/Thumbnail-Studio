@@ -187,8 +187,17 @@ app.whenReady().then(async () => {
       throw new Error('App info was incomplete: ' + JSON.stringify(appInfo));
     }
     const updates = await call('window.studio.checkForUpdates()');
-    if (!updates.upToDate || updates.currentVersion !== '0.4.0' || !updates.offline) {
+    if (!updates.upToDate || updates.currentVersion !== '0.4.0' || !updates.offline || updates.source !== 'bundled') {
       throw new Error('Offline update check was wrong: ' + JSON.stringify(updates));
+    }
+    const updateBridge = await call(`({
+      online: typeof window.studio.checkForUpdatesOnline,
+      download: typeof window.studio.downloadUpdate,
+      install: typeof window.studio.installUpdate,
+      progress: typeof window.studio.onUpdateProgress
+    })`);
+    if (Object.values(updateBridge).some(kind => kind !== 'function')) {
+      throw new Error('In-app update bridge is incomplete: ' + JSON.stringify(updateBridge));
     }
     console.log('app info + updates: v' + appInfo.version + ' ' + appInfo.platform + ' (offline ' + updates.offline + ')');
 

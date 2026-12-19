@@ -329,9 +329,28 @@ export interface UpdateInfo {
   latestVersion: string;
   upToDate: boolean;
   notes: string;
+  /** Human-facing release page, always available as a manual fallback. */
   downloadUrl: string;
+  /** Direct installer URL used by the in-app updater (empty when offline). */
+  installerUrl: string;
+  installerName: string;
+  sha512: string;
+  size: number;
   checkedAt: string;
   offline: boolean;
+  source: 'github' | 'bundled';
+}
+
+export interface UpdateProgress {
+  stage: 'checking' | 'downloading' | 'verifying' | 'ready' | 'installing';
+  percent: number;
+  detail?: string;
+}
+
+/** Optional context passed when the Shorts card asks the player to play a clip. */
+export interface PreviewRangeOptions {
+  short?: boolean;
+  crop?: CropRect | null;
 }
 
 export interface ReportAttachment {

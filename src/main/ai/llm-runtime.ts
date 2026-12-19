@@ -72,7 +72,7 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-/** Remove Qwen3 `…` blocks and `/no_think` echoes. */
+/** Remove model "thinking" blocks (e.g. Qwen/DeepSeek-style tags) and stray control tokens. */
 export function stripThinking(text: string): string {
   return text
     .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
@@ -313,7 +313,14 @@ export class LlmRuntime {
 
   private async resolveModelPath(modelId: string): Promise<string> {
     const pack = await findModelPack(modelId);
-    if (!pack) throw new Error(`The model pack "${modelId}" is not installed. Import it from the AI Assistant panel.`);
+    if (!pack) throw new Error(`The local model "${modelId}" is not installed. Import a GGUF model from the AI Panel.`);
+    // pack.path is the model file (current format) or a legacy model directory.
+    if (existsSync(pack.path)) {
+      try {
+        if (statSync(pack.path).isDirectory()) return path.join(pack.path, 'model.gguf');
+      } catch { /* treat as file path */ }
+      return pack.path;
+    }
     return path.join(pack.path, 'model.gguf');
   }
 
@@ -402,27 +409,43 @@ export class LlmRuntime {
       top_p: request.topP ?? 0.9,
       max_tokens: request.maxTokens ?? 1200,
       stream,
+      // Harmless for models that don't support it; improves Qwen-style models.
       chat_template_kwargs: { enable_thinking: false }
     };
     if (request.json) payload.response_format = { type: 'json_object' };
 
-    let response: Response;
-    try {
-      response = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`
-        },
-        body: JSON.stringify(payload),
-        signal
-      });
-    } catch (cause: any) {
-      if (cause?.name === 'AbortError') throw cause;
-      throw new Error(`Could not talk to the local model: ${cause?.message || cause}`);
-    }
+    const send = async (body: Record<string, unknown>) => {
+      try {
+        return await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`
+          },
+          body: JSON.stringify(body),
+          signal
+        });
+      } catch (cause: any) {
+        if (cause?.name === 'AbortError') throw cause;
+        throw new Error(`Could not talk to the local model: ${cause?.message || cause}`);
+      }
+    };
+
+    let response = await send(payload);
     if (!response.ok) {
       const text = await response.text().catch(() => '');
+      // Some GGUF models/templates reject json mode or template kwargs; retry plainly.
+      const canRetry = (response.status === 400 || response.status === 422 || response.status === 500)
+        && (payload.response_format !== undefined || payload.chat_template_kwargs !== undefined);
+      if (canRetry) {
+        const fallback = { ...payload };
+        delete fallback.response_format;
+        delete fallback.chat_template_kwargs;
+        response = await send(fallback);
+        if (response.ok) return response;
+        const fallbackText = await response.text().catch(() => '');
+        throw new Error(`The local model returned HTTP ${response.status}${fallbackText ? `: ${fallbackText.slice(0, 300)}` : text ? `: ${text.slice(0, 300)}` : ''}`);
+      }
       throw new Error(`The local model returned HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ''}`);
     }
     return response;

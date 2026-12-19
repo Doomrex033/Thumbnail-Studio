@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   CropRect,
+  PreviewRangeOptions,
   ShortCandidate,
   ShortsSettings,
   ShortsState,
@@ -17,7 +18,7 @@ interface ShortsPanelProps {
   outputDir: string;
   state: ShortsState;
   onChange: (next: ShortsState) => void;
-  onPreview: (start: number, end: number, label: string) => void;
+  onPreview: (start: number, end: number, label: string, options?: PreviewRangeOptions) => void;
   onNotify: (message: string) => void;
 }
 
@@ -459,7 +460,10 @@ export function ShortsPanel({
                 <div className="row short-actions">
                   <button
                     className="btn tiny"
-                    onClick={() => onPreview(candidate.start, candidate.end, `Short ${index + 1}`)}
+                    onClick={() => onPreview(candidate.start, candidate.end, `Short ${index + 1}`, {
+                      short: true,
+                      crop: candidate.crop ?? null
+                    })}
                   >
                     <Icon name="play" size={12} filled /> Preview
                   </button>
@@ -504,8 +508,10 @@ export function ShortsPanel({
             )}
           </div>
           <div className="log card-hint">
-            Shorts render to <b>{outputDir ? `${outputDir.replace(/[\\/]+$/, '')}/shorts` : 'the output folder'}</b>,
-            one at a time. Cancel stops the current render and leaves the remaining cards untouched.
+            <b>Preview</b> switches the program monitor to a 9:16 short frame while that moment plays, then
+            returns it to the normal horizontal editor view. Shorts render to{' '}
+            <b>{outputDir ? `${outputDir.replace(/[\\/]+$/, '')}/shorts` : 'the output folder'}</b>, one at a
+            time. Cancel stops the current render and leaves the remaining cards untouched.
           </div>
         </div>
       )}

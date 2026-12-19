@@ -6,10 +6,10 @@ import { modelsRoot } from '../util/paths';
 import type { ModelPackInfo } from '../../shared/types';
 
 /**
- * Offline model packs. A pack is a folder under `%LOCALAPPDATA%\Thumbnail Studio\
- * models\<id>` containing `manifest.json` and `model.gguf`. Import copies the
+ * Offline local model packs. A pack is a folder under `%LOCALAPPDATA%\Thumbnail Studio\
+ * models\<id>` containing `manifest.json` and a `.gguf` model file. Import copies the
  * file atomically, verifies size + SHA-256 + GGUF magic, and never touches the
- * network.
+ * network. Any GGUF that the bundled llama.cpp runtime can run is accepted.
  */
 
 const GGUF_MAGIC = Buffer.from([0x47, 0x47, 0x55, 0x46]); // "GGUF"
@@ -53,7 +53,7 @@ function modelNameFromFile(fileName: string): string {
     .parse(fileName)
     .name
     .replace(/[-_]+/g, ' ')
-    .replace(/\b(gguf|q\d[_a-z0-9]*|instruct|chat)\b/gi, match => match.toUpperCase())
+    .replace(/\b(gguf|q\d[_a-z0-9]*|iq\d[_a-z0-9]*|instruct|chat|hf)\b/gi, match => match.toUpperCase())
     .replace(/\s+/g, ' ')
     .trim() || 'Local model';
 }
@@ -135,7 +135,7 @@ export interface ImportOptions {
   onProgress?: (stage: string, percent: number) => void;
 }
 
-/** Import a single `.gguf` file or a folder that contains `manifest.json`. */
+/** Import a single `.gguf` file or a folder that contains a GGUF model. */
 export async function importModelPackFromPath(
   sourcePath: string,
   options: ImportOptions = {}
@@ -284,9 +284,9 @@ export async function findModelPack(id: string, root = modelsRoot()): Promise<Mo
   return packs.find(pack => pack.id === id) ?? null;
 }
 
-/** The 4B Q4_K_M pack is ~2.5 GB; every 1.7B quantisation stays below 2 GB. */
+/** Heuristic: models above this size are treated as "large" for low-RAM safety. */
 export const HIGH_MEMORY_MODEL_BYTES = 2_000_000_000;
-/** Below this much RAM the 4B class packs are likely to thrash. */
+/** Below this much RAM, prefer a smaller installed model over a large one. */
 export const MIN_HIGH_MEMORY_RAM = 12 * 1024 ** 3;
 
 export interface ModelMemoryChoice {
@@ -296,9 +296,9 @@ export interface ModelMemoryChoice {
 }
 
 /**
- * Pick the pack to load. On machines with less than 12 GB of RAM, a 4B-class
- * pack is downgraded to the smallest installed pack that fits, so the
- * assistant still works instead of swapping the whole PC to death.
+ * Pick the pack to load. On low-RAM machines, a large model is downgraded to
+ * the smallest installed model, so the assistant still works instead of
+ * swapping the whole PC to death.
  */
 export function chooseModelForMemory(
   packs: ModelPackInfo[],

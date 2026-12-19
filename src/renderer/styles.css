@@ -102,6 +102,15 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.02em; }
 .menu-trigger.is-open { color: var(--text); background: rgba(255, 255, 255, 0.07); border-color: var(--line); }
 .menu-trigger svg { opacity: 0.65; transition: transform 0.14s ease; }
 .menu-trigger.is-open svg { transform: rotate(180deg); }
+.menu-trigger.has-update { color: var(--text); }
+.menu-trigger.has-update::after {
+  content: '';
+  width: 6px; height: 6px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: #fcd34d;
+  box-shadow: 0 0 8px rgba(252, 211, 77, 0.7);
+}
 
 .menu-popover {
   position: absolute;
@@ -666,6 +675,12 @@ select:focus { outline: none; border-color: rgba(62, 224, 192, 0.55); box-shadow
 .layer-overlay-media.is-visible { opacity: 1; }
 .layer-overlay-media.is-full-frame { inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; border: 0; border-radius: 0; box-shadow: none; background: #000; }
 .player-video.is-covered { opacity: 0; }
+/* Shorts playback temporarily turns the program monitor into a 9:16 frame. */
+.player-stage.is-short { width: min(100%, 320px); margin: 0 auto; aspect-ratio: 9 / 16; background: #000; }
+.player-stage.is-short .player-video,
+.player-stage.is-short .layer-overlay-media.is-full-frame {
+  width: 100%; height: 100%; max-height: 560px; aspect-ratio: 9 / 16; object-fit: cover;
+}
 .player-badge { position: absolute; top: 10px; left: 10px; padding: 4px 9px; border-radius: 999px; font-size: 11px; color: #ccfbf1; background: rgba(4, 20, 18, 0.72); border: 1px solid rgba(62, 224, 192, 0.35); backdrop-filter: blur(4px); z-index: 4; }
 .player-badge.is-range { color: #fecdd3; background: rgba(40, 8, 16, 0.8); border-color: rgba(251, 113, 133, 0.5); }
 .player-badge.is-render { color: #dbeafe; background: rgba(8, 18, 40, 0.8); border-color: rgba(109, 140, 255, 0.5); }
@@ -890,6 +905,9 @@ select:focus { outline: none; border-color: rgba(62, 224, 192, 0.55); box-shadow
 .version-state { margin-left: auto; font-size: 10.5px; font-weight: 650; padding: 3px 9px; border-radius: 999px; }
 .version-state.is-ok { color: #6ee7b7; background: rgba(62, 224, 192, 0.1); border: 1px solid rgba(62, 224, 192, 0.25); }
 .version-state.is-new { color: #fcd34d; background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.28); }
+.update-progress { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+.update-progress .progress { width: 100%; }
+.update-progress > span { font-size: 11px; color: var(--muted-2); }
 
 .text-input {
   width: 100%;

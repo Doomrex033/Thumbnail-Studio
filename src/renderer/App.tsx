@@ -6,7 +6,9 @@ import type {
   AudioClip,
   AudioLayer,
   CaptionStyle,
+  CropRect,
   EditableProject,
+  PreviewRangeOptions,
   ProjectFile,
   RenderOptions,
   ReportAttachment,
@@ -20,6 +22,7 @@ import type {
   TimelineMark,
   TrimRegion,
   UpdateInfo,
+  UpdateProgress,
   VideoInfo
 } from '../shared/types';
 import { keepSegments, totalKept } from '../shared/timeline';
@@ -155,6 +158,7 @@ export function App() {
   const [subtitleStatus, setSubtitleStatus] = useState('');
   const [subtitleBusy, setSubtitleBusy] = useState(false);
   const [shorts, setShorts] = useState<ShortsState>(emptyShortsState);
+  const [shortCrop, setShortCrop] = useState<CropRect | null>(null);
   const [assistant, setAssistant] = useState<AssistantResult | null>(null);
   const [thumbnailCandidates, setThumbnailCandidates] = useState<ThumbnailCandidate[]>([]);
   const [thumbnailOverlay, setThumbnailOverlay] = useState<ThumbnailOverlay>({ ...DEFAULT_THUMBNAIL_OVERLAY });
@@ -169,7 +173,11 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updateReady, setUpdateReady] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateError, setUpdateError] = useState('');
   const [contactText, setContactText] = useState('');
@@ -277,12 +285,19 @@ export function App() {
       if (dirtyRef.current) setPendingIntent({ kind: 'close' });
       else void window.studio.confirmClose();
     });
+    const unsubscribeUpdateProgress = window.studio.onUpdateProgress(setUpdateProgress);
+    const unsubscribeUpdateAvailable = window.studio.onUpdateAvailable(info => {
+      setUpdateInfo(info);
+      if (!info.upToDate) setUpdateNotice(true);
+    });
     return () => {
       disposed = true;
       unsubscribeRender();
       unsubscribeSubtitles();
       unsubscribeTranslation();
       unsubscribeClose();
+      unsubscribeUpdateProgress();
+      unsubscribeUpdateAvailable();
     };
   }, []);
 
@@ -641,12 +656,46 @@ export function App() {
     setUpdatesOpen(true);
     setUpdateBusy(true);
     setUpdateError('');
+    setUpdateReady(false);
+    setUpdateProgress(null);
     try {
-      setUpdateInfo(await window.studio.checkForUpdates());
+      const info = await window.studio.checkForUpdatesOnline();
+      setUpdateInfo(info);
+      setUpdateNotice(!info.upToDate);
     } catch (error: any) {
+      setUpdateInfo(null);
       setUpdateError(error?.message || String(error));
     } finally {
       setUpdateBusy(false);
+    }
+  }
+
+  async function downloadUpdate() {
+    if (!updateInfo || downloadingUpdate) return;
+    setDownloadingUpdate(true);
+    setUpdateError('');
+    setUpdateProgress({ stage: 'checking', percent: 0, detail: 'Preparing the official installer…' });
+    try {
+      await window.studio.downloadUpdate(updateInfo);
+      setUpdateReady(true);
+      showToast(`v${updateInfo.latestVersion} is downloaded and ready to install.`);
+    } catch (error: any) {
+      setUpdateError(error?.message || String(error));
+      setUpdateProgress(null);
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  }
+
+  async function installUpdate() {
+    if (!updateReady) return;
+    setUpdateError('');
+    setUpdateProgress({ stage: 'installing', percent: 100, detail: 'Installing the update…' });
+    try {
+      await window.studio.installUpdate();
+    } catch (error: any) {
+      setUpdateError(error?.message || String(error));
+      setUpdateProgress(null);
     }
   }
 
@@ -864,10 +913,13 @@ export function App() {
     }
   }
 
-  function previewCut(start: number, end: number, label: string) {
+  function previewCut(start: number, end: number, label: string, options: PreviewRangeOptions = {}) {
     if (!video) return;
-    playerRef.current?.playRange(start, end, label);
-    setLog(`Playing ${label} (${fmtPrecise(start)} → ${fmtPrecise(end)}). The cut stays removed.`);
+    setShortCrop(options.short ? (options.crop ?? null) : null);
+    playerRef.current?.playRange(start, end, label, options);
+    setLog(options.short
+      ? `Playing ${label} (${fmtPrecise(start)} → ${fmtPrecise(end)}) in a vertical 9:16 preview. The editor view returns to horizontal afterwards.`
+      : `Playing ${label} (${fmtPrecise(start)} → ${fmtPrecise(end)}). The cut stays removed.`);
   }
 
   async function applyComposedThumbnail(result: ThumbnailResult) {
@@ -1458,7 +1510,7 @@ export function App() {
 
           <div className="menu-wrap">
             <button
-              className={`menu-trigger ${menuOpen === 'help' ? 'is-open' : ''}`}
+              className={`menu-trigger ${menuOpen === 'help' ? 'is-open' : ''} ${updateNotice ? 'has-update' : ''}`}
               onClick={() => setMenuOpen(value => value === 'help' ? '' : 'help')}
               aria-haspopup="menu"
               aria-expanded={menuOpen === 'help'}
@@ -1468,7 +1520,12 @@ export function App() {
             {menuOpen === 'help' && (
               <div className="menu-popover menu-popover-right" role="menu">
                 <div className="menu-label">Support</div>
-                <MenuItem icon="refresh" label="Check for Updates" onClick={checkUpdates} />
+                <MenuItem
+                  icon="refresh"
+                  label={updateNotice ? 'Update available' : 'Check for Updates'}
+                  hint={updateNotice ? 'New' : undefined}
+                  onClick={checkUpdates}
+                />
                 <MenuItem icon="info" label="About Us" hint="F1" onClick={() => { setMenuOpen(''); setAboutOpen(true); }} />
                 <MenuItem icon="mail" label="Contact Us" onClick={() => { setMenuOpen(''); setContactStatus(''); setContactOpen(true); }} />
                 <div className="menu-separator" />
@@ -1617,6 +1674,10 @@ export function App() {
                 captions={mappedCues}
                 loop={rendering}
                 renderPlayback={rendering}
+                shortCrop={shortCrop}
+                onShortPreviewEnd={label => {
+                  if (label.startsWith('Short ')) setShortCrop(null);
+                }}
               />
               <div className="timeline-tip">
                 Drag the teal clip-edge handles to trim the start or end. Use <b>+ Add mark</b> for a
@@ -2295,7 +2356,7 @@ export function App() {
           <li><Icon name="check" size={14} /> Thumbnail selection, subtitle export and up to 4K rendering</li>
         </ul>
         <p className="modal-hint">
-          AI is off by default. Choose a local model pack to run entirely offline, or turn on Google AI with your own free-tier key. Model packs are optional and never uploaded. Download a pack, import it
+          AI is off by default. Choose a local GGUF model to run entirely offline, or turn on Google AI with your own free-tier key. Local models are optional and never uploaded. Import any GGUF model
           in the AI Panel or AI Assistant card, and remove it any time to free disk space.
         </p>
         <div className="about-meta">
@@ -2308,47 +2369,71 @@ export function App() {
 
       <Modal
         open={updatesOpen}
-        title={updateBusy ? 'Checking for updates…' : updateInfo ? (updateInfo.upToDate ? 'You’re up to date' : 'A new version is available') : 'Check for updates'}
+        title={updateBusy
+          ? 'Checking for updates…'
+          : updateReady
+            ? 'Update ready to install'
+            : updateInfo
+              ? updateInfo.upToDate ? 'You’re up to date' : 'A new version is available'
+              : 'Check for updates'}
         eyebrow="Release channel"
         icon="refresh"
         tone={updateInfo && !updateInfo.upToDate ? 'success' : 'default'}
         onClose={() => setUpdatesOpen(false)}
         footer={
           <>
-            <button className="btn" onClick={() => void checkUpdates()} disabled={updateBusy}>
+            <button className="btn" onClick={() => void checkUpdates()} disabled={updateBusy || downloadingUpdate}>
               <Icon name="refresh" size={15} /> Check again
             </button>
-            <button className="btn primary" onClick={() => setUpdatesOpen(false)}>Close</button>
+            {updateInfo && !updateInfo.upToDate && !updateReady && updateInfo.installerUrl && (
+              <button className="btn primary" onClick={() => void downloadUpdate()} disabled={downloadingUpdate}>
+                <Icon name="download" size={15} />
+                {downloadingUpdate ? 'Downloading…' : 'Download update'}
+              </button>
+            )}
+            {updateReady && (
+              <button className="btn primary" onClick={() => void installUpdate()}>
+                <Icon name="refresh" size={15} /> Install update &amp; restart
+              </button>
+            )}
+            <button className="btn" onClick={() => setUpdatesOpen(false)}>Close</button>
           </>
         }
       >
         {updateBusy ? (
-          <div className="update-check"><span className="spinner" /> Inspecting the bundled release channel…</div>
+          <div className="update-check"><span className="spinner" /> Checking the official release channel…</div>
         ) : updateError ? (
-          <div className="form-status is-error">Could not check for updates: {updateError}</div>
+          <div className="form-status is-error">Could not update: {updateError}</div>
         ) : updateInfo ? (
           <>
             <div className="version-compare">
               <div><span>Installed</span><strong>v{updateInfo.currentVersion}</strong></div>
               <span className="version-arrow">→</span>
-              <div><span>Latest offline</span><strong>v{updateInfo.latestVersion}</strong></div>
+              <div><span>{updateInfo.offline ? 'Bundled' : 'Latest release'}</span><strong>v{updateInfo.latestVersion}</strong></div>
               <span className={`version-state ${updateInfo.upToDate ? 'is-ok' : 'is-new'}`}>
                 {updateInfo.upToDate ? 'Up to date' : 'Update available'}
               </span>
             </div>
             <p>{updateInfo.notes}</p>
+            {(downloadingUpdate || updateReady || updateProgress) && (
+              <div className="update-progress">
+                <div className="progress"><span style={{ width: `${updateProgress?.percent ?? 0}%` }} /></div>
+                <span>{updateProgress?.detail || (updateReady ? 'Update is ready.' : 'Preparing…')}</span>
+              </div>
+            )}
             {!updateInfo.upToDate && updateInfo.downloadUrl && (
-              <button className="btn primary" onClick={() => void window.studio.openExternal(updateInfo.downloadUrl)}>
-                <Icon name="external-link" size={15} /> Open download page
+              <button className="btn tiny ghost" onClick={() => void window.studio.openExternal(updateInfo.downloadUrl)}>
+                <Icon name="external-link" size={14} /> Open release page instead
               </button>
             )}
             <p className="modal-hint">
-              This check runs against the release manifest bundled with the app, so it works without
-              an internet connection and does not send any data anywhere.
+              Updates install over this app in place. Your projects, captions, settings and saved keys stay on
+              this PC. Only public release metadata and the verified installer are downloaded; no media is
+              uploaded. {updateInfo.offline ? 'The online check was unavailable, so this result came from the bundled manifest.' : ''}
             </p>
           </>
         ) : (
-          <p>Run a check to compare this build with the newest bundled release.</p>
+          <p>Run a check to compare this build with the newest published release.</p>
         )}
       </Modal>
 

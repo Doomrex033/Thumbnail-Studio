@@ -24,6 +24,7 @@ import type {
   ThumbnailResult,
   TrimRegion,
   UpdateInfo,
+  UpdateProgress,
   VideoInfo
 } from '../shared/types';
 
@@ -40,6 +41,11 @@ declare global {
       saveProject: (project: ProjectFile, targetPath?: string) => Promise<SavedProject | null>;
       getAppInfo: () => Promise<AppInfo>;
       checkForUpdates: () => Promise<UpdateInfo>;
+      checkForUpdatesOnline: () => Promise<UpdateInfo>;
+      downloadUpdate: (info: UpdateInfo) => Promise<string>;
+      installUpdate: () => Promise<boolean>;
+      onUpdateProgress: (cb: (progress: UpdateProgress) => void) => () => void;
+      onUpdateAvailable: (cb: (info: UpdateInfo) => void) => () => void;
       setWindowTitle: (title: string) => Promise<boolean>;
       confirmClose: () => Promise<boolean>;
       openExternal: (url: string) => Promise<boolean>;

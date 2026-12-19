@@ -17,6 +17,9 @@ ipcMain.handle('settings:get', () => ({
 ipcMain.handle('app:info', () => ({ version: '0.4.0', platform: process.platform, arch: process.arch, electron: process.versions.electron }));
 ipcMain.handle('app:setTitle', () => undefined);
 ipcMain.handle('app:checkUpdates', () => null);
+ipcMain.handle('app:checkUpdatesOnline', () => null);
+ipcMain.handle('app:downloadUpdate', () => '');
+ipcMain.handle('app:installUpdate', () => true);
 ipcMain.handle('app:confirmClose', () => true);
 
 app.whenReady().then(async () => {

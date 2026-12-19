@@ -6,9 +6,18 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent
 } from 'react';
-import type { AudioClip, AudioLayer, SubtitleCue, TimelineMark, TrimRegion } from '../../shared/types';
+import type {
+  AudioClip,
+  AudioLayer,
+  CropRect,
+  PreviewRangeOptions,
+  SubtitleCue,
+  TimelineMark,
+  TrimRegion
+} from '../../shared/types';
 import { clipIsActive, mediaEnd, outputTimeForPlayback } from '../../shared/audio';
 import { isTimeKept, snapToKeep, totalKept, type KeepSegment } from '../../shared/timeline';
 import { activeCueAt } from '../../shared/subtitles';
@@ -42,6 +51,10 @@ interface PreviewPlayerProps {
   loop?: boolean;
   /** True while an export is running so the badge explains the playback. */
   renderPlayback?: boolean;
+  /** Planned vertical crop, used only while a Short is previewing. */
+  shortCrop?: CropRect | null;
+  /** Fired when a Short preview finishes so the editor can leave 9:16 mode. */
+  onShortPreviewEnd?: (label: string) => void;
 }
 
 export interface PreviewPlayerHandle {
@@ -50,7 +63,7 @@ export interface PreviewPlayerHandle {
   play: () => void;
   pause: () => void;
   /** Play a raw source range, ignoring removals, without changing the edit. */
-  playRange: (start: number, end: number, label?: string) => void;
+  playRange: (start: number, end: number, label?: string, options?: PreviewRangeOptions) => void;
 }
 
 type DragState =
@@ -95,7 +108,9 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
   resolveMediaUrl = value => value,
   captions = [],
   loop = false,
-  renderPlayback = false
+  renderPlayback = false,
+  shortCrop = null,
+  onShortPreviewEnd
 }, ref) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -128,7 +143,15 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
   const [error, setError] = useState('');
   const [rangeActive, setRangeActive] = useState(false);
   const [rangeLabel, setRangeLabel] = useState('');
+  const [shortActive, setShortActive] = useState(false);
+  const [sourceSize, setSourceSize] = useState({ width: 0, height: 0 });
+  const shortActiveRef = useRef(false);
   loopRef.current = loop;
+
+  const setShortMode = useCallback((value: boolean) => {
+    shortActiveRef.current = value;
+    setShortActive(value);
+  }, []);
 
   const baseEnd = keeps.length ? keeps[keeps.length - 1][1] : 0;
   const maxClipEnd = useMemo(() => mediaEnd(layers), [layers]);
@@ -230,18 +253,23 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     rangeRef.current = null;
     setRangeActive(false);
     setRangeLabel('');
+    if (shortActiveRef.current) {
+      setShortMode(false);
+      onShortPreviewEnd?.(rangeLabel);
+    }
     playingRef.current = false;
     timeRef.current = end;
     setPlaying(false);
     setCurrentTime(end);
     syncMedia(end, false);
-  }, [syncMedia]);
+  }, [syncMedia, setShortMode, onShortPreviewEnd, rangeLabel]);
 
   const seekTo = useCallback((time: number) => {
     if (!keepsRef.current.length) return;
     rangeRef.current = null;
     setRangeActive(false);
     setRangeLabel('');
+    setShortMode(false);
     const end = playbackEndRef.current;
     let target = clamp(time, 0, Math.max(0, end));
     if (target < baseEndRef.current - 0.001) {
@@ -252,7 +280,7 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     lastUiUpdateRef.current = 0;
     setCurrentTime(target);
     syncMedia(target, playingRef.current);
-  }, [syncMedia]);
+  }, [syncMedia, setShortMode]);
 
   const tick = useCallback((now: number) => {
     if (!playingRef.current) return;
@@ -273,6 +301,10 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
         time = range.end;
         rangeRef.current = null;
         setRangeActive(false);
+        if (shortActiveRef.current) {
+          setShortMode(false);
+          onShortPreviewEnd?.(rangeLabel);
+        }
         playingRef.current = false;
         setPlaying(false);
         setCurrentTime(time);
@@ -318,7 +350,7 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
       lastUiUpdateRef.current = now;
       setCurrentTime(time);
     }
-  }, [finishPlayback, syncMedia]);
+  }, [finishPlayback, syncMedia, setShortMode, onShortPreviewEnd, rangeLabel]);
 
   useEffect(() => {
     if (!playing) return;
@@ -338,6 +370,7 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     rangeRef.current = null;
     setRangeActive(false);
     setRangeLabel('');
+    setShortMode(false);
     let time = timeRef.current;
     const end = playbackEndRef.current;
     if (time >= end - 0.01 || time <= 0.001) time = keepsRef.current[0][0];
@@ -350,18 +383,22 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     lastFrameRef.current = performance.now();
     setPlaying(true);
     syncMedia(time, true);
-  }, [syncMedia]);
+  }, [syncMedia, setShortMode]);
 
   const pausePlayback = useCallback(() => {
-    rangeRef.current = null;
-    setRangeActive(false);
-    setRangeLabel('');
+    // Pausing a Short keeps its vertical frame on screen. Any other pause
+    // returns the preview to the normal horizontal editor monitor.
+    if (!shortActiveRef.current) {
+      rangeRef.current = null;
+      setRangeActive(false);
+      setRangeLabel('');
+    }
     playingRef.current = false;
     setPlaying(false);
     syncMedia(timeRef.current, false);
   }, [syncMedia]);
 
-  const playRange = useCallback((start: number, end: number, label = 'Removed part') => {
+  const playRange = useCallback((start: number, end: number, label = 'Removed part', options: PreviewRangeOptions = {}) => {
     if (!keepsRef.current.length) return;
     const max = durationRef.current || end;
     const from = clamp(start, 0, Math.max(0, max - 0.05));
@@ -370,6 +407,7 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     rangeRef.current = { start: from, end: to };
     setRangeActive(true);
     setRangeLabel(label);
+    setShortMode(Boolean(options.short));
     timeRef.current = from;
     lastFrameRef.current = performance.now();
     lastUiUpdateRef.current = 0;
@@ -377,7 +415,7 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     playingRef.current = true;
     setPlaying(true);
     syncMedia(from, true);
-  }, [syncMedia]);
+  }, [syncMedia, setShortMode]);
 
   // Keep the preview inside a kept range when regions are toggled or trimmed.
   useEffect(() => {
@@ -422,6 +460,23 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     setError('');
     setMuted(video.muted);
     mutedRef.current = video.muted;
+    setSourceSize({ width: video.videoWidth || 0, height: video.videoHeight || 0 });
+
+    // A Short can be previewed before metadata arrives. In that case keep the
+    // active 9:16 range instead of resetting to the normal edit playback.
+    if (rangeRef.current) {
+      const from = rangeRef.current.start;
+      timeRef.current = from;
+      seekingUntilRef.current = performance.now() + 500;
+      video.currentTime = from;
+      setCurrentTime(from);
+      playingRef.current = true;
+      lastFrameRef.current = performance.now();
+      setPlaying(true);
+      syncMedia(from, true);
+      return;
+    }
+    setShortMode(false);
 
     const first = keepsRef.current[0]?.[0] ?? 0;
     timeRef.current = first;
@@ -642,14 +697,29 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
     return outputTime == null ? null : activeCueAt(captions, outputTime);
   }, [captions, currentTime, keeps, rangeActive]);
 
+  // A planned 9:16 crop usually keeps the full source height. Positioning the
+  // cover image at the crop centre shows the same moment the renderer will use
+  // while the normal editor monitor remains a 16:9 frame.
+  const shortVideoStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!shortActive || !shortCrop || shortCrop.w < 2 || shortCrop.h < 2 ||
+        !sourceSize.width || !sourceSize.height) return undefined;
+    const centreX = (shortCrop.x + shortCrop.w / 2) / sourceSize.width;
+    const centreY = (shortCrop.y + shortCrop.h / 2) / sourceSize.height;
+    return {
+      objectFit: 'cover',
+      objectPosition: `${clamp(centreX * 100, 0, 100)}% ${clamp(centreY * 100, 0, 100)}%`
+    };
+  }, [shortActive, shortCrop, sourceSize]);
+
   return (
     <div className="player">
-      <div className="player-stage">
+      <div className={`player-stage ${shortActive ? 'is-short' : ''}`}>
         <video
           key={src}
           ref={videoRef}
           src={src}
-          className={`player-video ${activeFullScreen ? 'is-covered' : ''}`}
+          className={`player-video ${activeFullScreen ? 'is-covered' : ''} ${shortActive ? 'is-short' : ''}`}
+          style={shortVideoStyle}
           preload="auto"
           playsInline
           onLoadedMetadata={handleLoadedMetadata}
@@ -691,11 +761,13 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
           )}
         </div>
         <div className={`player-badge ${rangeActive ? 'is-range' : renderPlayback ? 'is-render' : ''}`}>
-          {rangeActive
-            ? `Removed part preview${rangeLabel ? ` · ${rangeLabel}` : ''}`
-            : renderPlayback
-              ? 'Edited video · rendering'
-              : 'Auto-trim preview'}
+          {shortActive
+            ? `Short preview${rangeLabel ? ` · ${rangeLabel}` : ''} · 9:16`
+            : rangeActive
+              ? `Removed part preview${rangeLabel ? ` · ${rangeLabel}` : ''}`
+              : renderPlayback
+                ? 'Edited video · rendering'
+                : 'Auto-trim preview'}
         </div>
         {activeCaption && <div className="player-caption">{activeCaption.text}</div>}
         {!keeps.length && <div className="player-overlay">Every section is set to REMOVE. Keep at least one section to preview.</div>}
@@ -726,9 +798,11 @@ export const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>
           {muted ? '🔇' : '🔊'}
         </button>
         <span className="time">{formatTime(currentTime)} / {formatTime(layoutDuration)}</span>
-        {rangeActive
-          ? <span className="time time-output">Previewing removed part</span>
-          : <span className="time time-output">Output {formatTime(outputDuration)}</span>}
+        {shortActive
+          ? <span className="time time-output">Vertical short preview</span>
+          : rangeActive
+            ? <span className="time time-output">Previewing removed part</span>
+            : <span className="time time-output">Output {formatTime(outputDuration)}</span>}
       </div>
 
       <div className="timeline-editor">

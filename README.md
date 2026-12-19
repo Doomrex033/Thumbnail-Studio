@@ -2,6 +2,7 @@
 
 A local Windows desktop studio that takes a raw video and, with minimal input:
 
+- **Updates in place** — the app detects new releases and installs a verified update without uninstalling or reinstalling; projects and settings stay put
 - **Previews the cut instantly** — an auto-playing player that skips every removed section, with an editable editor-style trim track
 - **Drag-to-trim clip edges** — grab the teal handles at either end of the video clip to trim its start or end
 - **Multiple timeline layers** — add audio, video or image files; audio is mixed into the export, and videos and images play full-screen (and can continue after the main video)
@@ -13,7 +14,7 @@ A local Windows desktop studio that takes a raw video and, with minimal input:
 - **Custom thumbnail** - pick your own image for the thumbnail, or let the app auto-select one
 - **AI thumbnails** — a face-aware 6-up candidate grid, short overlay phrases from the local model, and a composed 1280x720 JPEG with a safe-zone scrim
 - **One-click AI Panel** — with AI switched on, a free Gemini key, another provider’s API key, or a local Qwen3 pack writes the title, description and tags while the panel renders a vertical short and a finished 1280x720 thumbnail in one run. Saved keys are hidden.
-- **Auto-Shorts** — scores self-contained moments, plans a static face-aware 9:16 crop and renders a sequential queue with burned-in captions
+- **Auto-Shorts** — scores self-contained moments, plans a static face-aware 9:16 crop and renders a sequential queue with burned-in captions; previewing a short temporarily turns the monitor vertical
 - **Offline AI Assistant** — titles, hook, description, tags, hashtags and chapter titles from a local Qwen3 GGUF pack, with no cloud calls
 - **Watches the finished cut while rendering** — the edited preview (cuts, layers and captions) plays back during the export
 - **Auto-selects a thumbnail** from the video using local image scoring (no AI keys, no cloud calls)
@@ -24,7 +25,7 @@ By default everything runs offline and AI is off. Originals are never modified. 
 
 ## Download
 
-Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free. AI is off until you switch it on in the AI Panel: choose Google AI (free-tier key from Google AI Studio), another OpenAI-compatible provider (your own endpoint, model and key), or a Qwen3 GGUF pack for fully offline packaging. Shorts and thumbnails work with AI off.
+Installers are published on the [Releases page](https://github.com/Doomrex033/Thumbnail-Studio/releases/latest). Download the setup `.exe`, run it, and optionally verify it against the `SHA256SUMS.txt` in the same release. The installer is model-free. AI is off until you switch it on in the AI Panel: choose Google AI (free-tier key from Google AI Studio), another OpenAI-compatible provider (your own endpoint, model and key), or a local GGUF model for fully offline packaging (Qwen3 recommended). Shorts and thumbnails work with AI off.
 
 ## Projects, File menu and Help menu
 
@@ -45,7 +46,7 @@ The header shows the current project and an **Unsaved** / **Saved** badge. Closi
 
 **Help**
 
-- **Check for Updates** compares the installed version with the release manifest bundled with the app (`assets/app/latest.json`) and confirms you are up to date. It works offline and sends no data.
+- **Check for Updates** checks the official GitHub release inside the app. If a newer build exists, click **Download update**; the installer is verified against the published checksum and runs silently so the app updates in place (no uninstall or reinstall). Projects, captions, settings and saved API keys are kept. Packaged builds also check quietly on startup and mark **Help** with a dot when an update is available. With no network, the check falls back to `assets/app/latest.json`.
 - **About Us** (`F1`) shows the version, feature summary and developer details.
 - **Contact Us** opens a report dialog. Write what went wrong and optionally attach a screenshot or a short screen recording (photos and videos up to 50 MB) — the file is copied into a local report folder and embedded in a ready-to-send email draft addressed to the developer (`het54595@gmail.com`) together with app/OS and project diagnostics. The report text can also be copied to the clipboard.
 
@@ -102,6 +103,7 @@ npm run test:llm-runtime       # local server lifecycle, streaming, cancel, idle
 npm run test:assistant         # digest, chapters, strict validation and the one-repair retry
 npm run test:google            # Google packaging path with a fake key and fake fetch (no network)
 npm run test:custom            # OpenAI-compatible provider path with a fake key and fake fetch (no network)
+npm run test:update            # in-app updater: release check, verified download and fallback (no network)
 npm run test:ai-panel          # one-click card helpers: overlay text, candidate prep, render selection
 npm run test:thumbnail         # face-aware candidate grid and 1280x720 overlay composition
 npm run test:persistence       # v1 -> v2 upgrade, AI round trip, dirty tracking, clamping
@@ -257,7 +259,7 @@ The **AI Panel** at the top of the inspector turns a raw video into a publishabl
 
 1. If the project has no captions, it runs the same bundled offline Whisper model used by the Captions card.
 2. It scores the transcript with the Auto-Shorts engine, plans a face-aware vertical crop and approves the top candidates.
-3. Turn AI on, then choose **Google AI (free tier key)**, **Other provider (OpenAI-compatible)**, or **Local model (offline)**. Cloud providers write five titles, a hook, a description, tags and chapter titles from the transcript digest. For Google, paste a key from [Google AI Studio](https://aistudio.google.com/apikey). For another provider, enter its name, chat endpoint and model, choose `Authorization: Bearer` or `x-api-key`, then paste its key. For local mode, import a Qwen3 GGUF pack.
+3. Turn AI on, then choose **Google AI (free tier key)**, **Other provider (OpenAI-compatible)**, or **Local model (offline)**. Cloud providers write five titles, a hook, a description, tags and chapter titles from the transcript digest. For Google, paste a key from [Google AI Studio](https://aistudio.google.com/apikey). For another provider, enter its name, chat endpoint and model, choose `Authorization: Bearer` or `x-api-key`, then paste its key. For local mode, import a GGUF model (Qwen3 1.7B Instruct Q4_K_M is a good default).
 4. It finds the best thumbnail frames, composes a 1280x720 JPEG using the AI title as the overlay, and renders the first 1–8 approved shorts to `outputDir\shorts\`.
 
 Saved keys are **write-only**: after you click **Save**, the input clears and the app only reports `Saved key is hidden`. The key is never returned by `getSettings()`, never shown in DevTools, and is encrypted with Windows DPAPI when available. No video, audio or image is uploaded. Local mode makes no network calls.
@@ -270,6 +272,7 @@ Every media step reuses the existing local engines. Captions and shorts analysis
 npm run typecheck                 # types, including the AI toggle and both cloud providers
 npm run test:google               # Gemini request/validation/error handling with fake fetch
 npm run test:custom               # OpenAI-compatible request/header/validation with fake fetch
+npm run test:update               # release check and verified in-app download with fake fetch
 npm run test:ai-panel             # card helpers: overlay text, candidate prep, render selection
 npm run test:assistant            # digest, chapters and strict JSON validation
 npm run dev                       # manual UI check
@@ -281,7 +284,7 @@ Manual smoke test:
 2. In **AI Panel**, confirm the generate button is disabled while **AI off**. Toggle **AI on**.
 3. To test Google mode, paste a free-tier Gemini key from `aistudio.google.com/apikey`, click **Save**, and confirm the field clears and shows **Saved key is hidden**. Click **Generate shorts, thumbnail + packaging**. Expect shorts in `outputDir\shorts\`, a 1280x720 thumbnail in `outputDir`, and title/description/tags in the card.
 4. To test another provider, select **Other provider (OpenAI-compatible)**, enter its endpoint and model, paste its key, click **Save**, and run the same button. Use **Remove** to delete a saved key; the app never displays it again.
-5. To test local mode, switch to **Local model (offline)**, import a Qwen3 `.gguf`, and run the same button with no internet access.
+5. To test local mode, switch to **Local model (offline)**, import a `.gguf` model (Qwen3 recommended), and run the same button with no internet access.
 6. Toggle **AI off** again and confirm no model/API call starts; the **AI Assistant** generate button and **Suggest phrases** button are disabled.
 
 ## Auto-Shorts
@@ -293,7 +296,7 @@ The **Auto-Shorts** card finds self-contained moments from the caption transcrip
 3. The best candidates become cards with a score, reasons, transcript text, face count and a planned static 9:16 crop (face-aware, centre fallback).
 4. Approve the cards you want, edit titles inline, preview the source range, then **Render queue**.
 
-Shorts render one at a time to `outputDir\shorts\` as `1080x1920` (or `720x1280`) H.264/AAC with optional burned-in captions (chunked 2–4 words by default). Cancel stops the current render, deletes its partial file and leaves the rest of the queue untouched. Crop is static per clip in this version; there is no moving-crop tracking.
+Shorts render one at a time to `outputDir\shorts\` as `1080x1920` (or `720x1280`) H.264/AAC with optional burned-in captions (chunked 2–4 words by default). **Preview** temporarily turns the program monitor into a 9:16 frame using the planned crop, then returns it to the normal horizontal editor view when the clip ends or you resume editing. Cancel stops the current render, deletes its partial file and leaves the rest of the queue untouched. Crop is static per clip in this version; there is no moving-crop tracking.
 
 ### Checking the foundation in the app
 
@@ -305,9 +308,9 @@ Shorts render one at a time to `outputDir\shorts\` as `1080x1920` (or `720x1280`
 
 The assistant runs a bundled `llama-server.exe` on `127.0.0.1` with a random port and a per-launch token. The model is never bundled with the installer:
 
-1. Download a Qwen3 GGUF pack (the default is **Qwen3 1.7B Instruct Q4_K_M**) from the product website.
+1. Download a GGUF model (recommended for testing: **Qwen3 1.7B Instruct Q4_K_M**, e.g. Qwen3-1.7B-Q4_K_M.gguf from Hugging Face).
 2. Open **AI Assistant → Import .gguf…** (or **Import folder…** for a folder with `manifest.json` + `model.gguf`).
-3. The import streams a SHA-256 while copying, verifies size + the `GGUF` magic, and stores the pack under `%LOCALAPPDATA%\Thumbnail Studio\models\<id>`.
+3. The import streams a SHA-256 while copying, verifies size + the `GGUF` magic, and stores the model under `%LOCALAPPDATA%\Thumbnail Studio\models\<id>`. Any GGUF the bundled local runtime can run is accepted; Qwen3 is the tested default.
 
 The server starts on the first generation only, idles out after two minutes, and is killed with its process tree on quit. Generation streams a live preview, validates the model's one JSON response strictly, retries once with a repair prompt, and computes chapter timestamps in code from caption boundaries (the model only supplies chapter names). **Use** writes a title into the project name; copy buttons copy titles, hook, description, tags, hashtags and chapters.
 
@@ -315,7 +318,7 @@ On a PC with less than 12 GB of RAM, choosing the 4B pack shows a warning and de
 
 Local assistant mode uploads nothing and uses no API key. If no pack is installed, the rest of the app is unaffected; the panel just shows an import prompt. Cloud modes in the AI Panel use a key only when you turn AI on and select Google or another provider; saved keys are hidden after they are stored.
 
-**Disk usage and removal:** a Qwen3 1.7B Q4_K_M pack is roughly 1.1 GB and the optional 4B pack is roughly 2.5 GB, stored only under `%LOCALAPPDATA%\Thumbnail Studio\models`. Use **Remove** next to a pack in the AI Assistant card to delete it; the installer itself stays model-free at under 1 GB. Packs can be re-imported later without reinstalling the app.
+**Disk usage and removal:** a Qwen3 1.7B Q4_K_M model is roughly ~1.3 GB and larger 4B-class models are roughly ~2.5 GB, stored only under `%LOCALAPPDATA%\Thumbnail Studio\models`. Use **Remove** next to a model in the AI panel to delete it; the installer itself stays model-free. Models can be re-imported later without reinstalling the app.
 
 ## Local files
 
@@ -338,5 +341,5 @@ Local assistant mode uploads nothing and uses no API key. If no pack is installe
 - Builds for macOS/Linux cannot use automatic captions (they can still import SRT/VTT).
 - Static-shot detection is heuristic; review the highlighted sections before rendering.
 - Auto-Shorts uses a static crop per clip and requires captions for its best ranking; without captions it falls back to fixed windows.
-- The AI assistant and thumbnail phrases need an imported Qwen3 GGUF pack. A 1.7B model is fast but can need a retry; a 4B pack gives better packaging on slower PCs. No model is bundled with the installer.
+- The AI assistant and thumbnail phrases need an imported local GGUF model. Qwen3 1.7B is a fast default; larger models may give better packaging but need more RAM/disk. Non-Qwen GGUFs can be imported, but compatibility depends on the bundled llama.cpp runtime. No model is bundled with the installer.
 - Only 16:9 output for the main edit in this version; shorts are vertical 9:16.

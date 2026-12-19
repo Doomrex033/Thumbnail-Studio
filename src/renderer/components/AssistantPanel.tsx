@@ -70,7 +70,7 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
     if (importing) return;
     setImporting(true);
     setError('');
-    setImportStage(mode === 'folder' ? 'Choose a model pack folder…' : 'Choose a .gguf file…');
+    setImportStage(mode === 'folder' ? 'Choose a model folder...' : 'Choose a .gguf file...');
     try {
       const imported = await window.studio.importModelPack(mode);
       if (imported) {
@@ -88,11 +88,11 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
 
   async function removeSelected() {
     if (!selectedModel) return;
-    if (!window.confirm('Remove this model pack from this PC? The downloaded file is deleted.')) return;
+    if (!window.confirm('Remove this local model from this PC? The downloaded file is deleted.')) return;
     try {
       await window.studio.removeModelPack(selectedModel);
       await refreshPacks();
-      onNotify('Model pack removed');
+      onNotify('Local model removed');
     } catch (cause: any) {
       setError(cause?.message || String(cause));
     }
@@ -109,7 +109,7 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
       return;
     }
     if (!selectedModel) {
-      setError('Import a model pack first.');
+      setError('Import a local GGUF model first.');
       return;
     }
     cancelRef.current = false;
@@ -187,7 +187,7 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
           value={selectedModel}
           onChange={event => setSelectedModel(event.target.value)}
           disabled={busy || noModel}
-          title="Local GGUF model pack"
+          title="Local GGUF model"
         >
           {noModel && <option value="">No model installed</option>}
           {packs.map(pack => (
@@ -195,10 +195,10 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
           ))}
         </select>
         <button className="btn tiny" onClick={() => importPack('file')} disabled={busy || importing}>
-          Import .gguf…
+          Import .gguf...
         </button>
         <button className="btn tiny" onClick={() => importPack('folder')} disabled={busy || importing}>
-          Import folder…
+          Import folder...
         </button>
         {selectedModel && (
           <button className="btn tiny ghost" onClick={removeSelected} disabled={busy}>
@@ -210,8 +210,7 @@ export function AssistantPanel({ video, aiEnabled, cues, value, onChange, onUseT
       {importStage && <div className="log card-hint">{importStage}</div>}
       {noModel && (
         <div className="log card-hint">
-          The assistant runs fully offline. Download a Qwen3 GGUF pack from the Thumbnail Studio website,
-          then import the <b>.gguf</b> file here. Nothing is uploaded.
+          The assistant runs fully offline. Import any <b>.gguf</b> model file here (Qwen3 is a good default). Nothing is uploaded.
         </div>
       )}
       {activePack && (

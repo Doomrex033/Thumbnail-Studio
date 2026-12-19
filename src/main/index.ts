@@ -38,7 +38,8 @@ import type {
   SettingsPatch,
   ShortRenderRequest,
   ShortsSettings,
-  SubtitleCue
+  SubtitleCue,
+  UpdateInfo
 } from '../shared/types';
 import {
   decodeSubtitleBytes,
@@ -48,7 +49,13 @@ import {
 } from '../shared/subtitles';
 import { planCrop } from '../shared/crop';
 import { isProjectFile, projectFileName, projectNameFromPath, sanitizeFileName } from '../shared/project';
-import { assetRoot } from './util/assets';
+import {
+  checkOnlineUpdates,
+  downloadUpdate,
+  getBundledUpdateInfo,
+  installUpdate,
+  UPDATE_DOWNLOAD_PREFIX
+} from './update';
 import { buildReportEml, reportMediaType, REPORT_ATTACHMENT_MAX_BYTES, REPORT_EMAIL } from './report';
 
 registerMediaScheme();
@@ -129,6 +136,22 @@ if (!hasSingleInstanceLock) {
     Menu.setApplicationMenu(null);
     handleMediaProtocol();
     createWindow();
+    // Packaged builds look for a newer release in the background. This only
+    // reads public release metadata; nothing is downloaded until the user
+    // chooses "Download update" in the app.
+    if (app.isPackaged) {
+      setTimeout(() => {
+        checkOnlineUpdates(resolveAppVersion())
+          .then(info => {
+            if (!info.upToDate && win && !win.webContents.isDestroyed()) {
+              win.webContents.send('app:updateAvailable', info);
+            }
+          })
+          .catch(() => {
+            // Offline startup stays completely silent.
+          });
+      }, 5000);
+    }
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }
@@ -294,36 +317,35 @@ ipcMain.handle('app:confirmClose', () => {
   return true;
 });
 
-ipcMain.handle('app:checkUpdates', async () => {
+// Kept for the bundled/offline check used by diagnostics and tests.
+ipcMain.handle('app:checkUpdates', async () => getBundledUpdateInfo(resolveAppVersion()));
+
+// The UI uses this online check so new features are discovered in the app
+// itself. A network failure degrades to the bundled manifest, never a crash.
+ipcMain.handle('app:checkUpdatesOnline', async () => {
   const currentVersion = resolveAppVersion();
-  let manifest: { version?: string; notes?: string; downloadUrl?: string } = {};
   try {
-    manifest = JSON.parse(await readFile(path.join(assetRoot(), 'app', 'latest.json'), 'utf8'));
-  } catch {
-    // A missing manifest simply means this is the newest bundled build.
+    return await checkOnlineUpdates(currentVersion);
+  } catch (cause: any) {
+    const fallback = await getBundledUpdateInfo(currentVersion);
+    const reason = String(cause?.message || cause || 'network unavailable');
+    return {
+      ...fallback,
+      notes: `${fallback.notes} Online check was unavailable (${reason.slice(0, 160)}).`
+    };
   }
-  const parse = (value: string) => value.split(/[.+-]/).slice(0, 3).map(part => Number.parseInt(part, 10) || 0);
-  const compare = (a: string, b: string) => {
-    const left = parse(a);
-    const right = parse(b);
-    for (let index = 0; index < 3; index += 1) {
-      if (left[index] !== right[index]) return left[index] - right[index];
-    }
-    return 0;
-  };
-  const latestVersion = manifest.version && /^\d+(\.\d+){1,3}/.test(manifest.version)
-    ? manifest.version
-    : currentVersion;
-  return {
-    currentVersion,
-    latestVersion,
-    upToDate: compare(currentVersion, latestVersion) >= 0,
-    notes: manifest.notes ?? 'You are running the newest offline release of Thumbnail Studio.',
-    downloadUrl: manifest.downloadUrl ?? '',
-    checkedAt: new Date().toISOString(),
-    offline: true
-  };
 });
+
+ipcMain.handle('app:downloadUpdate', async (_e, info: UpdateInfo) => {
+  if (!info?.installerUrl?.startsWith(UPDATE_DOWNLOAD_PREFIX)) {
+    throw new Error('The update installer must come from the official release page.');
+  }
+  return downloadUpdate(info, progress => {
+    if (win && !win.webContents.isDestroyed()) win.webContents.send('app:updateProgress', progress);
+  });
+});
+
+ipcMain.handle('app:installUpdate', () => installUpdate());
 
 ipcMain.handle('shell:openExternal', async (_e, url: string) => {
   if (!/^(https?:|mailto:)/i.test(url)) throw new Error('Only web and email links can be opened.');
@@ -565,9 +587,9 @@ ipcMain.handle('models:list', () => listModelPacks());
 
 ipcMain.handle('models:import', async (e, mode: 'file' | 'folder' = 'file') => {
   const res = await dialog.showOpenDialog(win!, {
-    title: mode === 'folder' ? 'Import a model pack folder' : 'Import a GGUF model',
+    title: mode === 'folder' ? 'Import a model folder' : 'Import a GGUF model',
     properties: [mode === 'folder' ? 'openDirectory' : 'openFile'],
-    ...(mode === 'folder' ? {} : { filters: [{ name: 'GGUF model', extensions: ['gguf'] }] })
+    ...(mode === 'folder' ? {} : { filters: [{ name: 'GGUF model', extensions: ['gguf', 'GGUF'] }] })
   });
   if (res.canceled || !res.filePaths[0]) return null;
   return importModelPackFromPath(res.filePaths[0], {
@@ -589,7 +611,7 @@ ipcMain.handle('llm:start', async (_e, modelId: string) => {
   if (!getSettings().aiEnabled) throw new Error('AI is turned off. Turn AI on in the AI Panel first.');
   const packs = await listModelPacks();
   const target = modelForThisPc(packs, modelId);
-  if (!target) throw new Error('No model pack is installed. Import one first.');
+  if (!target) throw new Error('No local model is installed. Import a GGUF model first.');
   await llmRuntime().start(target.id);
   return llmRuntime().status();
 });
@@ -694,7 +716,7 @@ ipcMain.handle('assistant:generate', async (e, request: AssistantRequest, modelI
 
       const packs = await listModelPacks();
       const target = modelForThisPc(packs, modelId);
-      if (!target) throw new Error('No model pack is installed. Import a Qwen3 pack from the AI Assistant card, or switch to an API provider and add a key.');
+      if (!target) throw new Error('No local model is installed. Import a GGUF model from the AI Panel, or switch to an API provider and add a key.');
       return generateAssistant({
         runtime: llmRuntime(),
         modelId: target.id,
